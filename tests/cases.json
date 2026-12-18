@@ -1,0 +1,670 @@
+{
+  "accept_after_close": {
+    "arc": true,
+    "out": "tests/conformance/accept_after_close.out",
+    "src": "tests/conformance/accept_after_close.zan"
+  },
+  "arc_resource_mir_round7": {
+    "arc": true,
+    "out": "tests/conformance/arc_resource_mir_round7.out",
+    "src": "tests/conformance/arc_resource_mir_round7.zan"
+  },
+  "async_asocket_echo": {
+    "arc": true,
+    "out": "tests/conformance/async_asocket_echo.out",
+    "src": "tests/conformance/async_asocket_echo.zan"
+  },
+  "async_concurrent_echo": {
+    "arc": true,
+    "out": "tests/conformance/async_concurrent_echo.out",
+    "src": "tests/conformance/async_concurrent_echo.zan"
+  },
+  "async_dns": {
+    "arc": true,
+    "out": "tests/conformance/async_dns.out",
+    "src": "tests/conformance/async_dns.zan"
+  },
+  "async_echo": {
+    "arc": true,
+    "out": "tests/conformance/async_echo.out",
+    "src": "tests/conformance/async_echo.zan"
+  },
+  "async_mt": {
+    "arc": true,
+    "out": "tests/conformance/async_mt.out",
+    "src": "tests/conformance/async_mt.zan"
+  },
+  "async_socket_async_echo": {
+    "arc": true,
+    "out": "tests/conformance/async_socket_async_echo.out",
+    "src": "tests/conformance/async_socket_async_echo.zan"
+  },
+  "coap_offline": {
+    "arc": true,
+    "out": "tests/conformance/coap_offline.out",
+    "src": "tests/conformance/coap_offline.zan"
+  },
+  "cookie_domain_match": {
+    "arc": true,
+    "out": "tests/conformance/cookie_domain_match.out",
+    "src": "tests/conformance/cookie_domain_match.zan"
+  },
+  "ctl_port_foreign": {
+    "arc": true,
+    "out": "tests/conformance/ctl_port_foreign.out",
+    "src": "tests/conformance/ctl_port_foreign.zan"
+  },
+  "distributed_tracing": {
+    "arc": true,
+    "out": "tests/conformance/distributed_tracing.out",
+    "src": "tests/conformance/distributed_tracing.zan"
+  },
+  "dns_rfc1035_udp_test": {
+    "arc": true,
+    "out": "tests/conformance/dns_rfc1035_udp_test.out",
+    "src": "tests/conformance/dns_rfc1035_udp_test.zan"
+  },
+  "download_job_model": {
+    "arc": true,
+    "out": "tests/conformance/download_job_model.out",
+    "src": "tests/conformance/download_job_model.zan"
+  },
+  "header_injection_guard": {
+    "arc": true,
+    "out": "tests/conformance/header_injection_guard.out",
+    "src": "tests/conformance/header_injection_guard.zan"
+  },
+  "hpack_json_mir_round8": {
+    "arc": true,
+    "out": "tests/conformance/hpack_json_mir_round8.out",
+    "src": "tests/conformance/hpack_json_mir_round8.zan"
+  },
+  "http1_server_transport": {
+    "arc": true,
+    "out": "tests/conformance/http1_server_transport.out",
+    "src": "tests/conformance/http1_server_transport.zan"
+  },
+  "http2_frame_test": {
+    "arc": true,
+    "out": "tests/conformance/http2_frame_test.out",
+    "src": "tests/conformance/http2_frame_test.zan"
+  },
+  "http2_hpack_stream_test": {
+    "arc": true,
+    "out": "tests/conformance/http2_hpack_stream_test.out",
+    "src": "tests/conformance/http2_hpack_stream_test.zan"
+  },
+  "http2_security_bounds": {
+    "arc": true,
+    "out": "tests/conformance/http2_security_bounds.out",
+    "src": "tests/conformance/http2_security_bounds.zan"
+  },
+  "http2_server_multiplex_test": {
+    "arc": true,
+    "out": "tests/conformance/http2_server_multiplex_test.out",
+    "src": "tests/conformance/http2_server_multiplex_test.zan"
+  },
+  "http2_server_security": {
+    "arc": true,
+    "out": "tests/conformance/http2_server_security.out",
+    "src": "tests/conformance/http2_server_security.zan"
+  },
+  "http_archive_round12": {
+    "arc": true,
+    "out": "tests/conformance/http_archive_round12.out",
+    "src": "tests/conformance/http_archive_round12.zan"
+  },
+  "http_bytes_redirect": {
+    "arc": true,
+    "out": "tests/conformance/http_bytes_redirect.out",
+    "src": "tests/conformance/http_bytes_redirect.zan"
+  },
+  "http_chunk_len_overflow": {
+    "arc": true,
+    "out": "tests/conformance/http_chunk_len_overflow.out",
+    "src": "tests/conformance/http_chunk_len_overflow.zan"
+  },
+  "http_client_binary": {
+    "arc": true,
+    "out": "tests/conformance/http_client_binary.out",
+    "src": "tests/conformance/http_client_binary.zan"
+  },
+  "http_client_cookies": {
+    "arc": true,
+    "out": "tests/conformance/http_client_cookies.out",
+    "src": "tests/conformance/http_client_cookies.zan"
+  },
+  "http_client_keepalive": {
+    "arc": true,
+    "out": "tests/conformance/http_client_keepalive.out",
+    "src": "tests/conformance/http_client_keepalive.zan"
+  },
+  "http_client_lifecycle": {
+    "arc": true,
+    "out": "tests/conformance/http_client_lifecycle.out",
+    "src": "tests/conformance/http_client_lifecycle.zan"
+  },
+  "http_client_redirect": {
+    "arc": true,
+    "out": "tests/conformance/http_client_redirect.out",
+    "src": "tests/conformance/http_client_redirect.zan"
+  },
+  "http_client_retry": {
+    "arc": true,
+    "out": "tests/conformance/http_client_retry.out",
+    "src": "tests/conformance/http_client_retry.zan"
+  },
+  "http_client_shared_framing": {
+    "arc": true,
+    "out": "tests/conformance/http_client_shared_framing.out",
+    "src": "tests/conformance/http_client_shared_framing.zan"
+  },
+  "http_client_timeout": {
+    "arc": true,
+    "out": "tests/conformance/http_client_timeout.out",
+    "src": "tests/conformance/http_client_timeout.zan"
+  },
+  "http_connection_pool": {
+    "arc": true,
+    "out": "tests/conformance/http_connection_pool.out",
+    "src": "tests/conformance/http_connection_pool.zan"
+  },
+  "http_content_encoding": {
+    "arc": true,
+    "out": "tests/conformance/http_content_encoding.out",
+    "src": "tests/conformance/http_content_encoding.zan"
+  },
+  "http_forwarder_framing": {
+    "arc": true,
+    "out": "tests/conformance/http_forwarder_framing.out",
+    "src": "tests/conformance/http_forwarder_framing.zan"
+  },
+  "http_forwarder_keepalive": {
+    "arc": true,
+    "out": "tests/conformance/http_forwarder_keepalive.out",
+    "src": "tests/conformance/http_forwarder_keepalive.zan"
+  },
+  "http_forwarder_stream": {
+    "arc": true,
+    "out": "tests/conformance/http_forwarder_stream.out",
+    "src": "tests/conformance/http_forwarder_stream.zan"
+  },
+  "http_forwarder_tunnel": {
+    "arc": true,
+    "out": "tests/conformance/http_forwarder_tunnel.out",
+    "src": "tests/conformance/http_forwarder_tunnel.zan"
+  },
+  "http_framing": {
+    "arc": true,
+    "out": "tests/conformance/http_framing.out",
+    "src": "tests/conformance/http_framing.zan"
+  },
+  "http_parser_hardening": {
+    "arc": true,
+    "out": "tests/conformance/http_parser_hardening.out",
+    "src": "tests/conformance/http_parser_hardening.zan"
+  },
+  "http_pool_permit_resilience": {
+    "arc": true,
+    "out": "tests/conformance/http_pool_permit_resilience.out",
+    "src": "tests/conformance/http_pool_permit_resilience.zan"
+  },
+  "http_server_chunked": {
+    "arc": true,
+    "out": "tests/conformance/http_server_chunked.out",
+    "src": "tests/conformance/http_server_chunked.zan"
+  },
+  "http_server_stress": {
+    "arc": true,
+    "out": "tests/conformance/http_server_stress.out",
+    "src": "tests/conformance/http_server_stress.zan"
+  },
+  "http_smuggling": {
+    "arc": true,
+    "out": "tests/conformance/http_smuggling.out",
+    "src": "tests/conformance/http_smuggling.zan"
+  },
+  "http_typed_json": {
+    "arc": true,
+    "out": "tests/conformance/http_typed_json.out",
+    "src": "tests/conformance/http_typed_json.zan"
+  },
+  "http_upload_bytes": {
+    "arc": true,
+    "out": "tests/conformance/http_upload_bytes.out",
+    "src": "tests/conformance/http_upload_bytes.zan"
+  },
+  "https_binary_body": {
+    "arc": true,
+    "out": "tests/conformance/https_binary_body.out",
+    "src": "tests/conformance/https_binary_body.zan"
+  },
+  "ipv6": {
+    "arc": true,
+    "out": "tests/conformance/ipv6.out",
+    "src": "tests/conformance/ipv6.zan"
+  },
+  "modbus_offline": {
+    "arc": true,
+    "out": "tests/conformance/modbus_offline.out",
+    "src": "tests/conformance/modbus_offline.zan"
+  },
+  "modbus_rtu_core": {
+    "arc": true,
+    "out": "tests/conformance/modbus_rtu_core.out",
+    "src": "tests/conformance/modbus_rtu_core.zan"
+  },
+  "mqtt_concurrency_resilience": {
+    "arc": true,
+    "out": "tests/conformance/mqtt_concurrency_resilience.out",
+    "src": "tests/conformance/mqtt_concurrency_resilience.zan"
+  },
+  "mqtt_loopback": {
+    "arc": true,
+    "out": "tests/conformance/mqtt_loopback.out",
+    "src": "tests/conformance/mqtt_loopback.zan"
+  },
+  "mqtt_lwt_retain": {
+    "arc": true,
+    "out": "tests/conformance/mqtt_lwt_retain.out",
+    "src": "tests/conformance/mqtt_lwt_retain.zan"
+  },
+  "mqtt_qos2_bus": {
+    "arc": true,
+    "out": "tests/conformance/mqtt_qos2_bus.out",
+    "src": "tests/conformance/mqtt_qos2_bus.zan"
+  },
+  "mqtt_retain_hook": {
+    "arc": true,
+    "out": "tests/conformance/mqtt_retain_hook.out",
+    "src": "tests/conformance/mqtt_retain_hook.zan"
+  },
+  "mqtt_wal_recovery": {
+    "arc": true,
+    "out": "tests/conformance/mqtt_wal_recovery.out",
+    "src": "tests/conformance/mqtt_wal_recovery.zan"
+  },
+  "net_auth_proc_round14": {
+    "arc": true,
+    "out": "tests/conformance/net_auth_proc_round14.out",
+    "src": "tests/conformance/net_auth_proc_round14.zan"
+  },
+  "net_errors": {
+    "arc": true,
+    "out": "tests/conformance/net_errors.out",
+    "src": "tests/conformance/net_errors.zan"
+  },
+  "net_http_enhancements": {
+    "arc": true,
+    "out": "tests/conformance/net_http_enhancements.out",
+    "src": "tests/conformance/net_http_enhancements.zan"
+  },
+  "net_loopback_integration": {
+    "arc": true,
+    "out": "tests/conformance/net_loopback_integration.out",
+    "src": "tests/conformance/net_loopback_integration.zan"
+  },
+  "net_protocols_hardening": {
+    "arc": true,
+    "out": "tests/conformance/net_protocols_hardening.out",
+    "src": "tests/conformance/net_protocols_hardening.zan"
+  },
+  "net_security_hardening": {
+    "arc": true,
+    "out": "tests/conformance/net_security_hardening.out",
+    "src": "tests/conformance/net_security_hardening.zan"
+  },
+  "net_security_redirect_and_flood": {
+    "arc": true,
+    "out": "tests/conformance/net_security_redirect_and_flood.out",
+    "src": "tests/conformance/net_security_redirect_and_flood.zan"
+  },
+  "net_throughput_benchmark": {
+    "arc": true,
+    "out": "tests/conformance/net_throughput_benchmark.out",
+    "src": "tests/conformance/net_throughput_benchmark.zan"
+  },
+  "opt_wave16_enterprise": {
+    "arc": true,
+    "out": "tests/conformance/opt_wave16_enterprise.out",
+    "src": "tests/conformance/opt_wave16_enterprise.zan"
+  },
+  "opt_wave17_enterprise": {
+    "arc": true,
+    "out": "tests/conformance/opt_wave17_enterprise.out",
+    "src": "tests/conformance/opt_wave17_enterprise.zan"
+  },
+  "opt_wave22_algo_ds": {
+    "arc": true,
+    "out": "tests/conformance/opt_wave22_algo_ds.out",
+    "src": "tests/conformance/opt_wave22_algo_ds.zan"
+  },
+  "opt_wave28_core": {
+    "arc": true,
+    "out": "tests/conformance/opt_wave28_core.out",
+    "src": "tests/conformance/opt_wave28_core.zan"
+  },
+  "pal_network_smoke": {
+    "arc": true,
+    "out": "tests/conformance/pal_network_smoke.out",
+    "src": "tests/conformance/pal_network_smoke.zan"
+  },
+  "protocol_audit_harden": {
+    "arc": true,
+    "out": "tests/conformance/protocol_audit_harden.out",
+    "src": "tests/conformance/protocol_audit_harden.zan"
+  },
+  "protocols_deep_security": {
+    "arc": true,
+    "out": "tests/conformance/protocols_deep_security.out",
+    "src": "tests/conformance/protocols_deep_security.zan"
+  },
+  "proxy_binary_body": {
+    "arc": true,
+    "out": "tests/conformance/proxy_binary_body.out",
+    "src": "tests/conformance/proxy_binary_body.zan"
+  },
+  "publish_tls_bundle": {
+    "arc": true,
+    "flags": [
+      "--publish"
+    ],
+    "out": "tests/conformance/publish_tls_bundle.out",
+    "src": "tests/conformance/publish_tls_bundle.zan"
+  },
+  "redis_client": {
+    "arc": true,
+    "out": "tests/conformance/redis_client.out",
+    "src": "tests/conformance/redis_client.zan"
+  },
+  "redis_tls": {
+    "arc": true,
+    "out": "tests/conformance/redis_tls.out",
+    "src": "tests/conformance/redis_tls.zan"
+  },
+  "security_forwarder_status": {
+    "arc": true,
+    "out": "tests/conformance/security_forwarder_status.out",
+    "src": "tests/conformance/security_forwarder_status.zan"
+  },
+  "security_forwarder_wire": {
+    "arc": true,
+    "out": "tests/conformance/security_forwarder_wire.out",
+    "src": "tests/conformance/security_forwarder_wire.zan"
+  },
+  "security_http_client": {
+    "arc": true,
+    "out": "tests/conformance/security_http_client.out",
+    "src": "tests/conformance/security_http_client.zan"
+  },
+  "security_http_headers": {
+    "arc": true,
+    "out": "tests/conformance/security_http_headers.out",
+    "src": "tests/conformance/security_http_headers.zan"
+  },
+  "security_http_request_framing": {
+    "arc": true,
+    "out": "tests/conformance/security_http_request_framing.out",
+    "src": "tests/conformance/security_http_request_framing.zan"
+  },
+  "security_http_upload_resume": {
+    "arc": true,
+    "out": "tests/conformance/security_http_upload_resume.out",
+    "src": "tests/conformance/security_http_upload_resume.zan"
+  },
+  "security_net_client_policy": {
+    "arc": true,
+    "out": "tests/conformance/security_net_client_policy.out",
+    "src": "tests/conformance/security_net_client_policy.zan"
+  },
+  "security_tls_handshake_bounds": {
+    "arc": true,
+    "out": "tests/conformance/security_tls_handshake_bounds.out",
+    "src": "tests/conformance/security_tls_handshake_bounds.zan"
+  },
+  "security_tls_receive_bounds": {
+    "arc": true,
+    "out": "tests/conformance/security_tls_receive_bounds.out",
+    "src": "tests/conformance/security_tls_receive_bounds.zan"
+  },
+  "security_tls_record_bounds": {
+    "arc": true,
+    "out": "tests/conformance/security_tls_record_bounds.out",
+    "src": "tests/conformance/security_tls_record_bounds.zan"
+  },
+  "security_tls_trust": {
+    "arc": true,
+    "out": "tests/conformance/security_tls_trust.out",
+    "src": "tests/conformance/security_tls_trust.zan"
+  },
+  "security_tls_windows_policy": {
+    "arc": true,
+    "out": "tests/conformance/security_tls_windows_policy.out",
+    "src": "tests/conformance/security_tls_windows_policy.zan"
+  },
+  "security_web_ws_upgrade": {
+    "arc": true,
+    "out": "tests/conformance/security_web_ws_upgrade.out",
+    "src": "tests/conformance/security_web_ws_upgrade.zan"
+  },
+  "security_ws_client_protocol": {
+    "arc": true,
+    "out": "tests/conformance/security_ws_client_protocol.out",
+    "src": "tests/conformance/security_ws_client_protocol.zan"
+  },
+  "security_ws_handshake": {
+    "arc": true,
+    "out": "tests/conformance/security_ws_handshake.out",
+    "src": "tests/conformance/security_ws_handshake.zan"
+  },
+  "security_ws_worker": {
+    "arc": true,
+    "out": "tests/conformance/security_ws_worker.out",
+    "src": "tests/conformance/security_ws_worker.zan"
+  },
+  "server_shared_lifecycle": {
+    "arc": true,
+    "out": "tests/conformance/server_shared_lifecycle.out",
+    "src": "tests/conformance/server_shared_lifecycle.zan"
+  },
+  "sip_call_test": {
+    "arc": true,
+    "out": "tests/conformance/sip_call_test.out",
+    "src": "tests/conformance/sip_call_test.zan"
+  },
+  "smtp_mime": {
+    "arc": true,
+    "out": "tests/conformance/smtp_mime.out",
+    "src": "tests/conformance/smtp_mime.zan"
+  },
+  "socket_close_wakes": {
+    "arc": true,
+    "out": "tests/conformance/socket_close_wakes.out",
+    "src": "tests/conformance/socket_close_wakes.zan"
+  },
+  "socket_errors": {
+    "arc": true,
+    "out": "tests/conformance/socket_errors.out",
+    "src": "tests/conformance/socket_errors.zan"
+  },
+  "socket_exception_concurrency": {
+    "arc": true,
+    "out": "tests/conformance/socket_exception_concurrency.out",
+    "src": "tests/conformance/socket_exception_concurrency.zan"
+  },
+  "socket_handle_nint": {
+    "arc": true,
+    "out": "tests/conformance/socket_handle_nint.out",
+    "src": "tests/conformance/socket_handle_nint.zan"
+  },
+  "socket_nonblocking_accept": {
+    "arc": true,
+    "out": "tests/conformance/socket_nonblocking_accept.out",
+    "src": "tests/conformance/socket_nonblocking_accept.zan"
+  },
+  "socket_ready": {
+    "arc": true,
+    "out": "tests/conformance/socket_ready.out",
+    "src": "tests/conformance/socket_ready.zan"
+  },
+  "sse_sink_take_co": {
+    "arc": true,
+    "out": "tests/conformance/sse_sink_take_co.out",
+    "src": "tests/conformance/sse_sink_take_co.zan"
+  },
+  "sse_stream": {
+    "arc": true,
+    "out": "tests/conformance/sse_stream.out",
+    "src": "tests/conformance/sse_stream.zan"
+  },
+  "string_view_test": {
+    "arc": true,
+    "out": "tests/conformance/string_view_test.out",
+    "src": "tests/conformance/string_view_test.zan"
+  },
+  "tcp_client_listener_lifecycle": {
+    "arc": true,
+    "out": "tests/conformance/tcp_client_listener_lifecycle.out",
+    "src": "tests/conformance/tcp_client_listener_lifecycle.zan"
+  },
+  "tcp_listener_cancel": {
+    "arc": true,
+    "out": "tests/conformance/tcp_listener_cancel.out",
+    "src": "tests/conformance/tcp_listener_cancel.zan"
+  },
+  "tdengine_pool": {
+    "arc": true,
+    "out": "tests/conformance/tdengine_pool.out",
+    "src": "tests/conformance/tdengine_pool.zan"
+  },
+  "tls12_rsa_pss_exchange": {
+    "arc": true,
+    "out": "tests/conformance/tls12_rsa_pss_exchange.out",
+    "src": "tests/conformance/tls12_rsa_pss_exchange.zan"
+  },
+  "tls_auth_chain": {
+    "arc": true,
+    "out": "tests/conformance/tls_auth_chain.out",
+    "src": "tests/conformance/tls_auth_chain.zan"
+  },
+  "tls_byte_rw_bounds_resilience": {
+    "arc": true,
+    "out": "tests/conformance/tls_byte_rw_bounds_resilience.out",
+    "src": "tests/conformance/tls_byte_rw_bounds_resilience.zan"
+  },
+  "tls_eckey_mir_round10": {
+    "arc": true,
+    "out": "tests/conformance/tls_eckey_mir_round10.out",
+    "src": "tests/conformance/tls_eckey_mir_round10.zan"
+  },
+  "tls_hostname": {
+    "arc": true,
+    "out": "tests/conformance/tls_hostname.out",
+    "src": "tests/conformance/tls_hostname.zan"
+  },
+  "tls_mtls": {
+    "arc": true,
+    "out": "tests/conformance/tls_mtls.out",
+    "src": "tests/conformance/tls_mtls.zan"
+  },
+  "tls_native": {
+    "arc": true,
+    "out": "tests/conformance/tls_native.out",
+    "src": "tests/conformance/tls_native.zan"
+  },
+  "tls_ocsp_stapling_test": {
+    "arc": true,
+    "out": "tests/conformance/tls_ocsp_stapling_test.out",
+    "src": "tests/conformance/tls_ocsp_stapling_test.zan"
+  },
+  "tls_recv_timeout": {
+    "arc": true,
+    "out": "tests/conformance/tls_recv_timeout.out",
+    "src": "tests/conformance/tls_recv_timeout.zan"
+  },
+  "udp_client_lifecycle": {
+    "arc": true,
+    "out": "tests/conformance/udp_client_lifecycle.out",
+    "src": "tests/conformance/udp_client_lifecycle.zan"
+  },
+  "webdav_conformance": {
+    "arc": true,
+    "out": "tests/conformance/webdav_conformance.out",
+    "src": "tests/conformance/webdav_conformance.zan"
+  },
+  "webdav_parse": {
+    "arc": true,
+    "out": "tests/conformance/webdav_parse.out",
+    "src": "tests/conformance/webdav_parse.zan"
+  },
+  "websocket_concurrency_resilience": {
+    "arc": true,
+    "out": "tests/conformance/websocket_concurrency_resilience.out",
+    "src": "tests/conformance/websocket_concurrency_resilience.zan"
+  },
+  "websocket_fragment_cost": {
+    "arc": true,
+    "out": "tests/conformance/websocket_fragment_cost.out",
+    "src": "tests/conformance/websocket_fragment_cost.zan"
+  },
+  "websocket_server_rfc6455_test": {
+    "arc": true,
+    "out": "tests/conformance/websocket_server_rfc6455_test.out",
+    "src": "tests/conformance/websocket_server_rfc6455_test.zan"
+  },
+  "win_ping_network": {
+    "arc": true,
+    "out": "tests/conformance/win_ping_network.out",
+    "src": "tests/conformance/win_ping_network.zan"
+  },
+  "worker_share_handle_concurrent": {
+    "arc": true,
+    "out": "tests/conformance/worker_share_handle_concurrent.out",
+    "src": "tests/conformance/worker_share_handle_concurrent.zan"
+  },
+  "worker_tcp_exception": {
+    "arc": true,
+    "out": "tests/conformance/worker_tcp_exception.out",
+    "src": "tests/conformance/worker_tcp_exception.zan"
+  },
+  "worker_udp_exception": {
+    "arc": true,
+    "out": "tests/conformance/worker_udp_exception.out",
+    "src": "tests/conformance/worker_udp_exception.zan"
+  },
+  "ws_client_auth": {
+    "arc": true,
+    "out": "tests/conformance/ws_client_auth.out",
+    "src": "tests/conformance/ws_client_auth.zan"
+  },
+  "ws_client_session": {
+    "arc": true,
+    "out": "tests/conformance/ws_client_session.out",
+    "src": "tests/conformance/ws_client_session.zan"
+  },
+  "ws_cluster_bus": {
+    "arc": true,
+    "out": "tests/conformance/ws_cluster_bus.out",
+    "src": "tests/conformance/ws_cluster_bus.zan"
+  },
+  "ws_loopback": {
+    "arc": true,
+    "out": "tests/conformance/ws_loopback.out",
+    "src": "tests/conformance/ws_loopback.zan"
+  },
+  "ws_mqtt_lifecycle": {
+    "arc": true,
+    "out": "tests/conformance/ws_mqtt_lifecycle.out",
+    "src": "tests/conformance/ws_mqtt_lifecycle.zan"
+  },
+  "ws_protocol_gate": {
+    "arc": true,
+    "out": "tests/conformance/ws_protocol_gate.out",
+    "src": "tests/conformance/ws_protocol_gate.zan"
+  },
+  "ws_reader_close": {
+    "arc": true,
+    "out": "tests/conformance/ws_reader_close.out",
+    "src": "tests/conformance/ws_reader_close.zan"
+  }
+}
