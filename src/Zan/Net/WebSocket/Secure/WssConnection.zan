@@ -191,6 +191,7 @@ public class WssConnection : IDisposable {
         try {
             int _r = await this.SendRawFramePtrAsync(WsOpcode.Close, (nint)0, 0);
         } catch (Exception ex) {
+            // best-effort: ignore non-fatal transport send/flush failure
         } finally {
             nint s = this.sock;
             if (Socket.IsValidHandle(s)) { Socket.ShutdownBoth(s); }

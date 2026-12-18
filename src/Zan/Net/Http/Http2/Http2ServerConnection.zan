@@ -529,7 +529,7 @@ public class Http2ServerConnection : IDisposable {
                 if (completion != null) {
                     stream.request.StreamCompletion = null;
                     try { completion(status, outcome, sendStartUs, sendEndUs); }
-                    catch (Exception diagnosticFailure) { }
+                    catch (Exception diagnosticFailure) { /* best-effort: ignore non-fatal transport send/flush failure */ }
                 }
             }
         }

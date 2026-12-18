@@ -179,7 +179,7 @@ public class MqttWal {
                 this.uncheckpointedCount = 0;
             } catch (Exception ex) {
                 this.lastError = "compaction failed: " + ex.Message;
-                try { File.Delete(tmpPath); } catch (Exception _e) {}
+                try { File.Delete(tmpPath); } catch (Exception _e) { /* best-effort: ignore temp/backup cleanup failure */ }
             }
         }
     }

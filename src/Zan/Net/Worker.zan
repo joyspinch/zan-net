@@ -745,9 +745,9 @@ public partial class Worker {
             try {
                 await shutdownHooks[i]();
             } catch (Exception e) {
-                try { Console.WriteLine("[worker] shutdown hook exception: " + e.Message); } catch { }
+                try { Console.WriteLine("[worker] shutdown hook exception: " + e.Message); } catch { /* best-effort: ignore non-fatal log/telemetry write failure */ }
             } catch {
-                try { Console.ErrorWriteLine("[worker] shutdown hook failed: NonException"); } catch { }
+                try { Console.ErrorWriteLine("[worker] shutdown hook failed: NonException"); } catch { /* best-effort: ignore non-fatal log/telemetry write failure */ }
             }
         }
     }
