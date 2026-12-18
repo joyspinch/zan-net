@@ -18,7 +18,7 @@ public class Ping {
     // 异步发送 IPv4 echo 请求并等待应答（在 Worker 线程池运行，不阻塞调用线程与渲染帧）。
     public static async Task<PingReply> SendAsync(string address, int timeoutMs) {
         TaskCompletionSource<PingReply> tcs = new TaskCompletionSource<PingReply>();
-        Task.Run(delegate () {
+        Task runTask = Task.Run(delegate () {
             try {
                 PingReply r = Ping.Send(address, timeoutMs);
                 tcs.SetResult(r);
@@ -26,7 +26,11 @@ public class Ping {
                 tcs.SetException(ex);
             }
         });
-        return await tcs.Task;
+        try {
+            return await tcs.Task;
+        } finally {
+            await runTask;
+        }
     }
 
     // 发送 IPv4 echo 请求并返回类型化回复。

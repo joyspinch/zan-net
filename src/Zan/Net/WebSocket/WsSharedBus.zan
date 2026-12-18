@@ -15,6 +15,7 @@ public class WsSharedBus : IDisposable {
     private long busNonce;
     private Gate pollGate;
     private Gate doneGate;
+    private long pollTask;
     private static long nonceCounter = 0;
 
     public WsSharedBus(string name, int ringCapacity) {
@@ -123,7 +124,7 @@ public class WsSharedBus : IDisposable {
         if (this.doneGate != null) { this.doneGate.Close(); }
         this.pollGate = new Gate();
         this.doneGate = new Gate();
-        this.PollLoop(consumer);
+        this.pollTask = Task.Spawn(this.PollLoop(consumer));
     }
 
     private async void PollLoop(IWsSharedBusConsumer consumer) {

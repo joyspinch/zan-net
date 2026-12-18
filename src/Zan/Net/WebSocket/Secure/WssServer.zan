@@ -28,6 +28,8 @@ public class WssServer : IDisposable {
     private object connLock;
     private List<string> allowedOrigins;
     private WsCallbackFailures failures = new WsCallbackFailures("wss");
+    private long lastConnTask;
+    private long lastCloseTask;
 
     public long CallbackFailureCount() { return this.failures.Count(); }
 
@@ -142,7 +144,7 @@ public class WssServer : IDisposable {
                     Socket.Close(clientSock);
                     continue;
                 }
-                Task.Spawn(HandleConnection(clientSock));
+                this.lastConnTask = Task.Spawn(HandleConnection(clientSock));
             } else if (this.running) {
                 await Task.Delay(50);
             }
@@ -203,7 +205,7 @@ public class WssServer : IDisposable {
             this.connections.Clear();
         }
         for (int i = 0; i < snap.Count; i = i + 1) {
-            Task.Spawn(snap[i].CloseAsync());
+            this.lastCloseTask = Task.Spawn(snap[i].CloseAsync());
         }
     }
 

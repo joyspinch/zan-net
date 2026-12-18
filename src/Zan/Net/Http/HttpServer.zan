@@ -24,6 +24,7 @@ public class HttpServer : IDisposable {
     private int maxHeaderBytes;
     public int workerCount;
     private HttpRequestHandler requestHandler;
+    private long lastConnTask;
 
     public int activeConnections {
         get { return (int)this.activeConnCounter.Load(); }
@@ -182,11 +183,11 @@ public class HttpServer : IDisposable {
                 if (!this.TryAcquireConnection(clientSock)) {
                     // 超过上限：返回 503 并挂断，而不是为无法服务的连接
                     // 堆积协程和缓冲区。
-                    Task.Spawn(HttpServer.RejectOverloaded(clientSock));
+                    this.lastConnTask = Task.Spawn(HttpServer.RejectOverloaded(clientSock));
                 } else {
                     // 每个连接用独立协程处理，使 accept 循环
                     // 持续接受新连接，而不是一次只服务一个客户端。
-                    Task.Spawn(HandleConnection(clientSock));
+                    this.lastConnTask = Task.Spawn(HandleConnection(clientSock));
                 }
             }
         }

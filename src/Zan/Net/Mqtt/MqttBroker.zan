@@ -17,6 +17,7 @@ public class MqttBroker : IDisposable {
     public MqttMessageHook messageHook;
     private bool keepAliveRunning;
     private Gate keepAliveGate;
+    private long keepAliveTask;
     private MqttSharedBus sharedBus;
     private Dictionary<string, MqttTopicStat> topicMap;
     private Dictionary<string, MqttRetainedMessage> retainedMap;
@@ -720,7 +721,7 @@ public class MqttBroker : IDisposable {
     // 清理走 finally：钩子代码（PUBLISH/SUBSCRIBE 分支）抛出时
     // 也不能把会话留在表里或泄漏套接字。
     public async void HandleConnection(nint sock) {
-        this.EnsureKeepAliveInspector();
+        this.keepAliveTask = Task.Spawn(this.EnsureKeepAliveInspector());
         try {
             await this.HandleConnectionInner(sock);
         } finally {

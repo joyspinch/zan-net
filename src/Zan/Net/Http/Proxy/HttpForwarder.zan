@@ -27,6 +27,7 @@ public partial class HttpForwarder : IDisposable {
     private int maxHeadBytes;
     private int chunkBytes;
     private int maxConnections;
+    private long lastConnTask;
     private int active;
     private bool running;
     private TcpListener listener;
@@ -294,9 +295,9 @@ public partial class HttpForwarder : IDisposable {
             if (client < 0) { break; }
             Socket.SetNoDelay(client);
             if (!this.TryAcquireConnectionSlot()) {
-                Task.Spawn(HttpForwarder.RejectBusy(client));
+                this.lastConnTask = Task.Spawn(HttpForwarder.RejectBusy(client));
             } else {
-                Task.Spawn(this.Serve(client));
+                this.lastConnTask = Task.Spawn(this.Serve(client));
             }
         }
     }
@@ -838,9 +839,11 @@ public partial class HttpForwarder : IDisposable {
             if (written < count) { a.Close(); b.Close(); return; }
             count = br.TakeBufferedBytes(pending, chunkBytes);
         }
+        Task pumpAB = HttpForwarder.PumpUntilClose(a, b, chunkBytes);
+        Task pumpBA = HttpForwarder.PumpUntilClose(b, a, chunkBytes);
         List<long> tasks = new List<long>();
-        tasks.Add(Task.Spawn(HttpForwarder.PumpUntilClose(a, b, chunkBytes)));
-        tasks.Add(Task.Spawn(HttpForwarder.PumpUntilClose(b, a, chunkBytes)));
+        tasks.Add(Task.Spawn(pumpAB));
+        tasks.Add(Task.Spawn(pumpBA));
         await Task.WhenAll(tasks);
     }
 

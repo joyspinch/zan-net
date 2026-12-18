@@ -23,6 +23,7 @@ public class HttpsServer : IDisposable {
     public int maxHeaderBytes;
     public int requestTimeoutMs;
     public HttpRequestHandler requestHandler;
+    private long lastConnTask;
 
     public HttpsServer(string host, int port) {
         this.host = host;
@@ -105,7 +106,7 @@ public class HttpsServer : IDisposable {
                     Socket.Close(clientSock);
                     continue;
                 }
-                Task.Spawn(HandleConnection(clientSock));
+                this.lastConnTask = Task.Spawn(HandleConnection(clientSock));
             }
         }
     }

@@ -20,6 +20,12 @@ public partial class Worker {
     public int port;
     public string name;
     private bool running;
+    private long lastDispatchTask;
+    private static long statsPublishTask = 0;
+    private static long controlLoopTask = 0;
+    private static long lastWorkerControlTask = 0;
+    private static long lastRunSocketTask = 0;
+    private static long reloadTask = 0;
     // 连接计数器衰减与最大并发连接数限制阈值检查。
     // everything.
     private AtomicInt connectionCount;
@@ -369,10 +375,10 @@ public partial class Worker {
                 socks.Add(s);
             }
             StatsCreate(1);
-            Task.Spawn(StatsPublishLoop());
+            statsPublishTask = Task.Spawn(StatsPublishLoop());
             PrintBanner(1);
             PrintSharedTables();
-            if (cliMode) { Task.Spawn(SingleProcessControlLoop()); }
+            if (cliMode) { controlLoopTask = Task.Spawn(SingleProcessControlLoop()); }
             await RunAllLoopsOnSockets(socks);
             return;
         }
@@ -548,16 +554,16 @@ public partial class Worker {
                 Environment.Exit(1);
             }
             if (w.protocol == "udp") {
-                Task.Spawn(w.RunOnSocket(s));
+                lastRunSocketTask = Task.Spawn(w.RunOnSocket(s));
             } else {
-                Task.Spawn(MasterAcceptLoop(i, s));
+                lastRunSocketTask = Task.Spawn(MasterAcceptLoop(i, s));
             }
         }
         #endif
 
         StatsCreate(procs);
         StatsPublish();
-        Task.Spawn(StatsPublishLoop());
+        statsPublishTask = Task.Spawn(StatsPublishLoop());
         PrintSharedTables();
 
         int wid = 1;
@@ -571,7 +577,7 @@ public partial class Worker {
             if (sock < 0) { continue; }
             Socket.SetNonBlocking(sock);
             Dbg("ctl accepted sock=" + Convert.ToString(sock));
-            Task.Spawn(HandleWorkerControl(sock));
+            lastWorkerControlTask = Task.Spawn(HandleWorkerControl(sock));
         }
     }
 
@@ -782,7 +788,7 @@ public partial class Worker {
                     + " idx=" + Convert.ToString(i)
                     + " sent=" + Convert.ToString(_c));
                 wkChannels.Add(ch);
-                Task.Spawn(ChannelLoop(ch, workers[i]));
+                lastRunSocketTask = Task.Spawn(ChannelLoop(ch, workers[i]));
             }
         }
         #else
@@ -796,12 +802,12 @@ public partial class Worker {
                     + Convert.ToString(w.port) + "; exiting");
                 Environment.Exit(1);
             }
-            Task.Spawn(w.RunOnSocket(s));
+            lastRunSocketTask = Task.Spawn(w.RunOnSocket(s));
         }
         #endif
 
         StatsAttach();
-        Task.Spawn(StatsPublishLoop());
+        statsPublishTask = Task.Spawn(StatsPublishLoop());
 
         while (true) {
             string beat = await ctl.RecvAsync(64);
@@ -890,7 +896,7 @@ public partial class Worker {
         CheckProtoEntries();
         int n = socks.Count;
         for (int j = 0; j < n - 1; j = j + 1) {
-            Task.Spawn(workers[j].RunOnSocket(socks[j]));
+            lastRunSocketTask = Task.Spawn(workers[j].RunOnSocket(socks[j]));
         }
         if (n > 0) {
             await workers[n - 1].RunOnSocket(socks[n - 1]);
@@ -960,7 +966,7 @@ public partial class Worker {
     public void Dispatch(nint clientSock) {
         Socket.SetNoDelay(clientSock);
         if (this.onRawConnection != null) {
-            Task.Spawn(this.RunRaw(clientSock));
+            this.lastDispatchTask = Task.Spawn(this.RunRaw(clientSock));
             return;
         }
         if (this.connectionCount.Load() >= (long)this.maxConnections) {
@@ -972,18 +978,18 @@ public partial class Worker {
             // ws 分片未装（WorkerWs.Install() 没调）时槽为空，升级请求
             // 由明文 HTTP 路径应答——RunAll 会为此打告警。
             if (this.HasWsHandlers() && Worker.wsEntry != null) {
-                Task.Spawn(this.RunProto(Worker.wsEntry, clientSock));
+                this.lastDispatchTask = Task.Spawn(this.RunProto(Worker.wsEntry, clientSock));
             } else {
-                Task.Spawn(HandleHttp(clientSock));
+                this.lastDispatchTask = Task.Spawn(HandleHttp(clientSock));
             }
         } else if (this.protocol == "websocket" || this.protocol == "ws") {
-            Task.Spawn(this.RunProto(Worker.wsEntry, clientSock));
+            this.lastDispatchTask = Task.Spawn(this.RunProto(Worker.wsEntry, clientSock));
         } else if (this.protocol == "sse") {
-            Task.Spawn(this.RunProto(Worker.sseEntry, clientSock));
+            this.lastDispatchTask = Task.Spawn(this.RunProto(Worker.sseEntry, clientSock));
         } else if (this.protocol == "mqtt") {
-            Task.Spawn(this.RunProto(Worker.mqttEntry, clientSock));
+            this.lastDispatchTask = Task.Spawn(this.RunProto(Worker.mqttEntry, clientSock));
         } else {
-            Task.Spawn(HandleTcp(clientSock));
+            this.lastDispatchTask = Task.Spawn(HandleTcp(clientSock));
         }
     }
 

@@ -43,6 +43,7 @@ public class Http2ServerConnection : IDisposable {
     private HpackHeader respStatusOtherH;
     private HpackHeader respTypeH;
     private HpackHeader respLenH;
+    private long lastStreamTask;
     private StringBuilder rawHeadersSb;
     private static string[] SmallLenStrs;
     public int maxHeaderBytes = 65536;
@@ -298,7 +299,7 @@ public class Http2ServerConnection : IDisposable {
                 if (declared > 0) { throw new IOException("HTTP2 content-length mismatch"); }
                 if (this.measureStreams) { stream.request.StreamReadyUs = Stopwatch.GetMicroseconds(); }
                 stream.complete = true;
-                Task.Spawn(this.ProcessAndRespondStreamAsync(stream));
+                this.lastStreamTask = Task.Spawn(this.ProcessAndRespondStreamAsync(stream));
             }
             return 0;
         } else if (frame.type == Http2FrameType.DATA) {
@@ -328,7 +329,7 @@ public class Http2ServerConnection : IDisposable {
                 stream.request.bodyLength = size;
                 if (this.measureStreams) { stream.request.StreamReadyUs = Stopwatch.GetMicroseconds(); }
                 stream.complete = true;
-                Task.Spawn(this.ProcessAndRespondStreamAsync(stream));
+                this.lastStreamTask = Task.Spawn(this.ProcessAndRespondStreamAsync(stream));
             }
             if (frame.length > 0 && (this.inboundConnConsumed >= InboundCreditBatch || (!endStream && stream.inboundWindow <= InboundCreditBatch))) {
                 return 1;

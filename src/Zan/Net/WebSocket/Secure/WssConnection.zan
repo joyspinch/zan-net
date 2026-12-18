@@ -14,6 +14,7 @@ public class WssConnection : IDisposable {
     private AsyncRwLock sendLock;
     private byte[] sendScratch;
     private object disposeLock;
+    private long lastSendTask;
 
     public WssConnection(nint sock, TlsStream stream) {
         this.sock = sock;
@@ -119,12 +120,12 @@ public class WssConnection : IDisposable {
             }
             if (sr != 0L) {
                 // 部分密文已进入 TLS 引擎：保持写锁直至尾段刷完，防止帧交错。
-                Task.Spawn(this.FinishEncodedLockedAsync(lk, encoded, frameLen, sr));
+                this.lastSendTask = Task.Spawn(this.FinishEncodedLockedAsync(lk, encoded, frameLen, sr));
                 return;
             }
             lk.ExitWrite();
         }
-        Task.Spawn(this.SendEncodedAsync(encoded, frameLen));
+        this.lastSendTask = Task.Spawn(this.SendEncodedAsync(encoded, frameLen));
     }
 
     private async int SendEncodedLockedAsync(byte[] encoded, int frameLen) {

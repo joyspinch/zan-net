@@ -53,6 +53,8 @@ public class Http2ClientConnection : IDisposable {
     private byte[] hpackScratchBuf;
     private List<HpackHeader> reqHeadersScratch;
     private HpackHeader reqMethodH;
+    private long frameLoopTask;
+    private long lastWindowTask;
     private HpackHeader reqPathH;
     private HpackHeader reqSchemeH;
     private HpackHeader reqAuthorityH;
@@ -133,7 +135,7 @@ public class Http2ClientConnection : IDisposable {
         }
 
         // 3. 启动后台帧派发协程
-        Task.Spawn(conn.RunFrameLoopAsync());
+        conn.frameLoopTask = Task.Spawn(conn.RunFrameLoopAsync());
         return conn;
     }
 
@@ -209,7 +211,7 @@ public class Http2ClientConnection : IDisposable {
         }
 
         // 3. 启动后台帧派发协程
-        Task.Spawn(conn.RunFrameLoopAsync());
+        conn.frameLoopTask = Task.Spawn(conn.RunFrameLoopAsync());
         return conn;
     }
 
@@ -887,7 +889,7 @@ public class Http2ClientConnection : IDisposable {
     // 发送 WINDOW_UPDATE 帧更新指定流（或连接级 streamId=0）的接收窗口配额
     public void SendWindowUpdate(int streamId, int increment) {
         if (increment <= 0) { return; }
-        Task.Spawn(this.SendWindowUpdateAsync(streamId, increment));
+        this.lastWindowTask = Task.Spawn(this.SendWindowUpdateAsync(streamId, increment));
     }
 
     public async Task SendWindowUpdateAsync(int streamId, int increment) {

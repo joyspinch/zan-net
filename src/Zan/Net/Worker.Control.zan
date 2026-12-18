@@ -348,7 +348,7 @@ public partial class Worker {
             nint s = await Socket.AcceptAsync(ctlSock);
             if (s < 0) { continue; }
             Socket.SetNonBlocking(s);
-            Task.Spawn(HandleSelfCommand(s));
+            lastWorkerControlTask = Task.Spawn(HandleSelfCommand(s));
         }
     }
 
@@ -422,7 +422,7 @@ public partial class Worker {
         int _l = await conn.SendAsync("reloading "
             + Convert.ToString(ctlConn.Count) + " worker(s)\n");
         conn.Close();
-        Task.Spawn(ReloadWorkers());
+        reloadTask = Task.Spawn(ReloadWorkers());
     }
 
     // 依次向所有 worker 发 QUIT，等待它们的控制连接关闭（上限 30s）后

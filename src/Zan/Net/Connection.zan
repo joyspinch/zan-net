@@ -11,6 +11,7 @@ public class Connection : IDisposable {
     private string userData;
     private bool closed;
     private bool nonBlocking;
+    private long sendTask;
 
     public Connection(int id, nint sock, string protocol) {
         this.id = id;
@@ -74,7 +75,7 @@ public class Connection : IDisposable {
             if (sent > 0) {
                 totalSent = totalSent + sent;
             } else if (sent == -1) {
-                Task.Spawn(Connection.SendRemainderAsync(this.sock, data, totalSent, len));
+                this.sendTask = Task.Spawn(Connection.SendRemainderAsync(this.sock, data, totalSent, len));
                 break;
             } else {
                 break;

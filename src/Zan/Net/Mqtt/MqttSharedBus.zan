@@ -5,11 +5,13 @@ using System.Threading;
 namespace Zan.Net.Mqtt;
 
 // 跨进程共享内存环形缓冲区。仅同步访问映射，投递与等待均在锁外。
+[ThreadSafe]
 public class MqttSharedBus : IDisposable {
     private SharedTable busTable;
     private int ringCapacity;
     private long lastReadSeq;
-    private object pollToken;
+    private long pollGeneration;
+    private bool polling;
     private weak MqttBroker broker;
     private int pid;
 
@@ -80,25 +82,27 @@ public class MqttSharedBus : IDisposable {
         }
     }
 
-    // 同步取得起始快照。每次重启使用独立标记，旧协程醒来时不能接管新轮询。
+    // 同步取得起始快照。每次重启使用独立代次，旧协程醒来时不能接管新轮询。
     public void StartPolling() {
-        object token = new object();
+        long gen = 0L;
         lock (this) {
-            if (this.pollToken != null || this.busTable == null) { return; }
+            if (this.polling || this.busTable == null) { return; }
             this.lastReadSeq = this.busTable.GetInt("bus_meta", "seq");
-            this.pollToken = token;
+            this.pollGeneration = this.pollGeneration + 1L;
+            this.polling = true;
+            gen = this.pollGeneration;
         }
-        TaskScheduler.StartBackground(() => this.PollLoop(token));
+        TaskScheduler.StartBackground(() => this.PollLoop(gen));
     }
 
     // -1 停止，0 等下一轮，1 继续。读前读后核对槽序号，避免取到被覆盖的消息。
-    private int ReadNext(object token, out string topic, out string payload, out int length) {
+    private int ReadNext(long gen, out string topic, out string payload, out int length) {
         topic = null;
         payload = null;
         length = 0;
         lock (this) {
             SharedTable table = this.busTable;
-            if (this.pollToken != token || table == null) { return -1; }
+            if (!this.polling || this.pollGeneration != gen || table == null) { return -1; }
             long head = table.GetInt("bus_meta", "seq");
             if (head <= this.lastReadSeq) { return 0; }
             long seq = this.lastReadSeq + 1;
@@ -118,14 +122,14 @@ public class MqttSharedBus : IDisposable {
         }
     }
 
-    private async void PollLoop(object token) {
+    private async void PollLoop(long gen) {
         try {
             while (true) {
                 for (int i = 0; i < this.ringCapacity; i = i + 1) {
                     string topic;
                     string payload;
                     int length;
-                    int state = this.ReadNext(token, out topic, out payload, out length);
+                    int state = this.ReadNext(gen, out topic, out payload, out length);
                     if (state < 0) { return; }
                     if (state == 0) {
                         if (this.broker == null) { this.Dispose(); return; }
@@ -137,7 +141,7 @@ public class MqttSharedBus : IDisposable {
             }
         } finally {
             lock (this) {
-                if (this.pollToken == token) { this.pollToken = null; }
+                if (this.pollGeneration == gen) { this.polling = false; }
             }
         }
     }
@@ -156,13 +160,13 @@ public class MqttSharedBus : IDisposable {
     }
 
     public void Stop() {
-        lock (this) { this.pollToken = null; }
+        lock (this) { this.polling = false; }
     }
 
     public void Dispose() {
         SharedTable table = null;
         lock (this) {
-            this.pollToken = null;
+            this.polling = false;
             table = this.busTable;
             this.busTable = null;
         }

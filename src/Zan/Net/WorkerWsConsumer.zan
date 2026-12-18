@@ -1,9 +1,12 @@
 using System;
+using System.Threading;
 
 namespace Zan.Net;
 
 public class WorkerWsConsumer : IWsSharedBusConsumer {
+    private long lastMsgTask;
+
     public void OnSharedBusMessage(int targetType, string channel, int targetId, string payload, int payloadLen) {
-        WorkerWs.OnSharedMessage(targetType, channel, targetId, payload, payloadLen);
+        this.lastMsgTask = Task.Spawn(WorkerWs.OnSharedMessage(targetType, channel, targetId, payload, payloadLen));
     }
 }
