@@ -81,6 +81,7 @@ public partial class TlsEngine {
                         this.Fail("ServerHello ALPN 扩展格式非法"); return -1;
                     }
                     byte[] pBytes = r.ReadBytes(pLen);
+                    if (pBytes == null) { this.Fail("ServerHello ALPN 读取失败"); return -1; }
                     parsedAlpn = pBytes.ToStr(0, pLen);
                     hasAlpn = true;
                 } else {
@@ -241,7 +242,7 @@ public partial class TlsEngine {
                     int ocspRespLen = er.ReadU24();
                     if (statusType == 1 && ocspRespLen > 0 && ocspRespLen <= extDataLen - 4) {
                         byte[] ocspDer = er.ReadBytes(ocspRespLen);
-                        this.stapledOcsp = OcspResponse.Parse(ocspDer, 0, ocspDer.Length);
+                        if (ocspDer != null) { this.stapledOcsp = OcspResponse.Parse(ocspDer, 0, ocspDer.Length); }
                     }
                 }
                 int remInExt = extEnd - er.Offset();
@@ -273,6 +274,7 @@ public partial class TlsEngine {
             this.Fail("CertificateStatus 格式或长度非法"); return -1;
         }
         byte[] ocspDer = r.ReadBytes(respLen);
+        if (ocspDer == null) { this.Fail("CertificateStatus 读取失败"); return -1; }
         this.stapledOcsp = OcspResponse.Parse(ocspDer, 0, ocspDer.Length);
         this.transcript.Update(fullMsg);
         return 0;
@@ -632,7 +634,7 @@ public partial class TlsEngine {
         certMsg.WriteU24(0);
         int cstart = certMsg.Length();
         bool sentCert = chain != null && chain.Count > 0;
-        if (!sentCert) {
+        if (!sentCert || chain == null) {
             certMsg.WriteU24(0);
         } else {
             int entriesLen = 0;

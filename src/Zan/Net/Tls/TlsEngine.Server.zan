@@ -138,6 +138,7 @@ public partial class TlsEngine {
                             this.Fail("ClientHello ALPN 协议名长度非法"); return -1;
                         }
                         byte[] pBytes = r.ReadBytes(pLen);
+                        if (pBytes == null) { this.Fail("ClientHello ALPN 读取失败"); return -1; }
                         this.clientAlpnList.Add(pBytes.ToStr(0, pLen));
                     }
                     if (r.Offset() != aEnd) {

@@ -629,6 +629,7 @@ public partial class TlsEngine {
                         this.Fail("EncryptedExtensions ALPN 协议名长度非法"); return -1;
                     }
                     byte[] pBytes = extensions.ReadBytes(pLen);
+                    if (pBytes == null) { this.Fail("EncryptedExtensions ALPN 读取失败"); return -1; }
                     string selectedAlpn = pBytes.ToStr(0, pLen);
                     if (this.clientAlpnList == null || this.clientAlpnList.Count == 0
                         || !this.clientAlpnList.Contains(selectedAlpn)) {
