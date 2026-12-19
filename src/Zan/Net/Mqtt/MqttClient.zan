@@ -586,7 +586,7 @@ public class MqttClient : IDisposable {
         offset = offset + 1;
 
         if (topicLen > 0) {
-            NativeMemory.PutString((nint)packet, offset, topic, topicLen);
+            Buffer.CopyString(topic, 0, packet, offset, topicLen);
             offset = offset + topicLen;
         }
 
@@ -600,7 +600,7 @@ public class MqttClient : IDisposable {
         }
 
         if (msgLen > 0) {
-            NativeMemory.PutString((nint)packet, offset, message, msgLen);
+            Buffer.CopyString(message, 0, packet, offset, msgLen);
             offset = offset + msgLen;
         }
 
@@ -661,7 +661,7 @@ public class MqttClient : IDisposable {
         poffset = poffset + 1;
 
         if (topicLen > 0) {
-            NativeMemory.PutString((nint)packet, poffset, topic, topicLen);
+            Buffer.CopyString(topic, 0, packet, poffset, topicLen);
             poffset = poffset + topicLen;
         }
 
@@ -675,7 +675,7 @@ public class MqttClient : IDisposable {
         }
 
         if (msgLen > 0) {
-            NativeMemory.Copy((nint)packet + (nint)poffset, (nint)payload + (nint)offset, msgLen);
+            Buffer.BlockCopy(payload, offset, packet, poffset, msgLen);
             poffset = poffset + msgLen;
         }
 
@@ -732,7 +732,7 @@ public class MqttClient : IDisposable {
         offset = offset + 1;
 
         if (topicLen > 0) {
-            NativeMemory.PutString((nint)packet, offset, topic, topicLen);
+            Buffer.CopyString(topic, 0, packet, offset, topicLen);
             offset = offset + topicLen;
         }
 
@@ -771,7 +771,7 @@ public class MqttClient : IDisposable {
         offset = offset + 1;
 
         if (topicLen > 0) {
-            NativeMemory.PutString((nint)packet, offset, topic, topicLen);
+            Buffer.CopyString(topic, 0, packet, offset, topicLen);
             offset = offset + topicLen;
         }
 
@@ -888,7 +888,7 @@ public class MqttClient : IDisposable {
             int payloadLen = remainLen - offset;
             byte[] res = new byte[payloadLen];
             if (payloadLen > 0) {
-                NativeMemory.Copy((nint)res, (nint)body + (nint)offset, payloadLen);
+                Buffer.BlockCopy(body, offset, res, 0, payloadLen);
             }
             return res;
         }

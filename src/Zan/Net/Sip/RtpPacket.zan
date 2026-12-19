@@ -81,7 +81,7 @@ public class RtpPacket {
 
         // Payload
         if (payloadLen > 0) {
-            NativeMemory.Copy((nint)buf + (nint)12, (nint)this.payload, payloadLen);
+            Buffer.BlockCopy(this.payload, 0, buf, 12, payloadLen);
         }
 
         return buf;
@@ -136,7 +136,7 @@ public class RtpPacket {
         int payloadLen = length - headerLen - padLen;
         byte[] payloadData = new byte[payloadLen];
         if (payloadLen > 0) {
-            NativeMemory.Copy((nint)payloadData, (nint)buf + offset + headerLen, payloadLen);
+            Buffer.BlockCopy(buf, offset + headerLen, payloadData, 0, payloadLen);
         }
 
         RtpPacket p = new RtpPacket();

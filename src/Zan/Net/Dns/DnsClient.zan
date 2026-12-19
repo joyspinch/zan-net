@@ -326,7 +326,7 @@ public class DnsClient : IDisposable {
             tcpQuery[0] = (byte)((qlen >> 8) & 255);
             tcpQuery[1] = (byte)(qlen & 255);
             if (qlen > 0) {
-                NativeMemory.Copy((nint)tcpQuery + (nint)2, (nint)queryPkt, qlen);
+                Buffer.BlockCopy(queryPkt, 0, tcpQuery, 2, qlen);
             }
 
             int sent = await client.SendBytesAsync(tcpQuery, tcpQuery.Length);
@@ -341,7 +341,7 @@ public class DnsClient : IDisposable {
                 byte[] pBuf = new byte[2 - pRead];
                 int n = await client.RecvBytesAsync(pBuf, 2 - pRead, this.timeoutMs);
                 if (n <= 0) { return new List<DnsRecord>(); }
-                NativeMemory.Copy((nint)prefix + (nint)pRead, (nint)pBuf, n);
+                Buffer.BlockCopy(pBuf, 0, prefix, pRead, n);
                 pRead = pRead + n;
             }
 
@@ -356,7 +356,7 @@ public class DnsClient : IDisposable {
                 byte[] chunk = new byte[msgLen - received];
                 int r = await client.RecvBytesAsync(chunk, msgLen - received, this.timeoutMs);
                 if (r <= 0) { break; }
-                NativeMemory.Copy((nint)respBuf + (nint)received, (nint)chunk, r);
+                Buffer.BlockCopy(chunk, 0, respBuf, received, r);
                 received = received + r;
             }
 

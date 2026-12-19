@@ -1,4 +1,5 @@
 using System;
+using System.Net;
 
 namespace Zan.Net;
 
@@ -47,15 +48,11 @@ public class NetworkInterface : IDisposable {
     }
 
     #if !WINDOWS
-    // 运行时接口枚举，每行一个适配器：
-    [DllImport("crt", EntryPoint = "zan_plat_net_interfaces")]
-    private static extern string NativeInterfaces();
-
     // 解析 getifaddrs 文本输出为适配器列表；
     // 列数不足或空行跳过，地址为空时 ipAddresses 为空列表。
     private static List<NetworkInterface> ReadPosix() {
         List<NetworkInterface> result = new List<NetworkInterface>();
-        string text = NetworkInterface.NativeInterfaces();
+        string text = NetworkRuntime.EnumerateInterfaces();
         if (text == null || text == "") { return result; }
         List<string> lines = text.Split("\n");
         for (int i = 0; i < lines.Count; i = i + 1) {

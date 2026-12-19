@@ -94,7 +94,7 @@ public class FwdReader : IDisposable {
         if (n > max) { n = max; }
         if (n > data.Length) { n = data.Length; }
         if (n <= 0) { return 0; }
-        NativeMemory.Copy((nint)data, this.buf.Raw(), n);
+        Buffer.CopyView(this.buf.AsView(0, n), data, 0);
         this.buf.Discard(n);
         return n;
     }

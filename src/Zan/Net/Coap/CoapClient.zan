@@ -87,8 +87,6 @@ public class CoapClient : IDisposable {
         // RFC 7252 §3.1 扩展长度编码：segLen >= 269 时占 2 字节（值 14 + 16 位整数）。
         int prevOpt = 0;
         int segStart = 0;
-        nint pPtr = (nint)p;
-        nint pathPtr = path.Length > 0 ? (nint)path : (nint)0;
         for (int i = 0; i <= path.Length; i = i + 1) {
             bool atEnd = i == path.Length;
             bool atSep = false;
@@ -115,7 +113,7 @@ public class CoapClient : IDisposable {
                         p[o] = (byte)(ext & 255);
                         o = o + 1;
                     }
-                    NativeMemory.Copy(pPtr + (nint)o, pathPtr + (nint)segStart, segLen);
+                    Buffer.CopyString(path, segStart, p, o, segLen);
                     o = o + segLen;
                 }
                 segStart = i + 1;
@@ -125,7 +123,7 @@ public class CoapClient : IDisposable {
         if (payload.Length > 0) {
             p[o] = 255;
             o = o + 1;
-            NativeMemory.Copy(pPtr + (nint)o, (nint)payload, payload.Length);
+            Buffer.CopyString(payload, p, o);
             o = o + payload.Length;
         }
         pktLen = o;

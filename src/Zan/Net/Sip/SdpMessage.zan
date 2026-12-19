@@ -153,7 +153,6 @@ public class SdpMessage {
         }
 
         byte[] buf = new byte[total];
-        nint bp = (nint)buf;
         int p = 0;
 
         // v=<version>\r\n
@@ -163,34 +162,34 @@ public class SdpMessage {
 
         // o=<originUser> <sessionId> <sessionVersion> IN IP4 <connectionIp>\r\n
         buf[p] = (byte)111; buf[p + 1] = (byte)61; p = p + 2;
-        if (oUser.Length > 0) { NativeMemory.Copy(bp + (nint)p, (nint)oUser, oUser.Length); p = p + oUser.Length; }
+        if (oUser.Length > 0) { Buffer.CopyString(oUser, buf, p); p = p + oUser.Length; }
         buf[p] = (byte)32; p = p + 1;
         p = SdpMessage.WriteLongDec(buf, p, this.sessionId);
         buf[p] = (byte)32; p = p + 1;
         p = SdpMessage.WriteLongDec(buf, p, this.sessionVersion);
-        NativeMemory.Copy(bp + (nint)p, (nint)" IN IP4 ", 8); p = p + 8;
-        if (ip.Length > 0) { NativeMemory.Copy(bp + (nint)p, (nint)ip, ip.Length); p = p + ip.Length; }
+        Buffer.CopyString(" IN IP4 ", buf, p); p = p + 8;
+        if (ip.Length > 0) { Buffer.CopyString(ip, buf, p); p = p + ip.Length; }
         buf[p] = (byte)13; buf[p + 1] = (byte)10; p = p + 2;
 
         // s=<sessionName>\r\n
         buf[p] = (byte)115; buf[p + 1] = (byte)61; p = p + 2;
-        if (sName.Length > 0) { NativeMemory.Copy(bp + (nint)p, (nint)sName, sName.Length); p = p + sName.Length; }
+        if (sName.Length > 0) { Buffer.CopyString(sName, buf, p); p = p + sName.Length; }
         buf[p] = (byte)13; buf[p + 1] = (byte)10; p = p + 2;
 
         // c=IN IP4 <connectionIp>\r\n
-        NativeMemory.Copy(bp + (nint)p, (nint)"c=IN IP4 ", 9); p = p + 9;
-        if (ip.Length > 0) { NativeMemory.Copy(bp + (nint)p, (nint)ip, ip.Length); p = p + ip.Length; }
+        Buffer.CopyString("c=IN IP4 ", buf, p); p = p + 9;
+        if (ip.Length > 0) { Buffer.CopyString(ip, buf, p); p = p + ip.Length; }
         buf[p] = (byte)13; buf[p + 1] = (byte)10; p = p + 2;
 
         // t=0 0\r\n
-        NativeMemory.Copy(bp + (nint)p, (nint)"t=0 0\r\n", 7); p = p + 7;
+        Buffer.CopyString("t=0 0\r\n", buf, p); p = p + 7;
 
         // m=<mediaType> <mediaPort> RTP/AVP <payloadType>\r\n
         buf[p] = (byte)109; buf[p + 1] = (byte)61; p = p + 2;
-        if (mType.Length > 0) { NativeMemory.Copy(bp + (nint)p, (nint)mType, mType.Length); p = p + mType.Length; }
+        if (mType.Length > 0) { Buffer.CopyString(mType, buf, p); p = p + mType.Length; }
         buf[p] = (byte)32; p = p + 1;
         p = SdpMessage.WriteLongDec(buf, p, (long)this.mediaPort);
-        NativeMemory.Copy(bp + (nint)p, (nint)" RTP/AVP ", 9); p = p + 9;
+        Buffer.CopyString(" RTP/AVP ", buf, p); p = p + 9;
         p = SdpMessage.WriteLongDec(buf, p, (long)this.payloadType);
         buf[p] = (byte)13; buf[p + 1] = (byte)10; p = p + 2;
 
@@ -199,13 +198,13 @@ public class SdpMessage {
             string a = safeAttrs[i];
             buf[p] = (byte)97; buf[p + 1] = (byte)61; p = p + 2;
             if (a.Length > 0) {
-                NativeMemory.Copy(bp + (nint)p, (nint)a, a.Length);
+                Buffer.CopyString(a, buf, p);
                 p = p + a.Length;
             }
             buf[p] = (byte)13; buf[p + 1] = (byte)10; p = p + 2;
         }
 
-        return NativeMemory.GetString(bp, 0, total);
+        return Buffer.GetString(buf, 0, total);
     }
 
     private static bool IsTrimWs(int c) {
@@ -249,13 +248,11 @@ public class SdpMessage {
     public static SdpMessage Parse(string text) {
         if (text == null || text.Length == 0) { return null; }
         SdpMessage sdp = new SdpMessage();
-        nint tp = (nint)text;
         int len = text.Length;
         int pos = 0;
 
         while (pos < len) {
-            int relLine = NativeMemory.IndexOfAny(tp + (nint)pos, len - pos, 13, 10);
-            int nextLine = relLine >= 0 ? (pos + relLine) : -1;
+            int nextLine = Buffer.IndexOfAny(text, pos, len - pos, (byte)13, (byte)10);
             int lineEnd = nextLine >= 0 ? nextLine : len;
 
             int ls = pos;
@@ -286,23 +283,23 @@ public class SdpMessage {
                         }
                     } else if (typeChar == 109) { // 'm'
                         // "audio 40000 RTP/AVP 0 8"
-                        int sp1 = NativeMemory.Find(tp, vs, 32, ve - vs);
+                        int sp1 = Buffer.IndexOf(text, vs, ve - vs, (byte)32);
                         if (sp1 > vs) {
                             int me = sp1;
                             while (me > vs && SdpMessage.IsTrimWs(text[me - 1] & 255)) { me = me - 1; }
                             sdp.mediaType = text.Substring(vs, me - vs);
-                            int sp2 = sp1 + 1 < ve ? NativeMemory.Find(tp, sp1 + 1, 32, ve - (sp1 + 1)) : -1;
+                            int sp2 = sp1 + 1 < ve ? Buffer.IndexOf(text, sp1 + 1, ve - (sp1 + 1), (byte)32) : -1;
                             if (sp2 > sp1) {
                                 int p = SdpMessage.ParseIntSlice(text, sp1 + 1, sp2);
                                 if (p >= 0 && p <= 65535) {
                                     sdp.mediaPort = p;
                                 }
-                                int sp3 = sp2 + 1 < ve ? NativeMemory.Find(tp, sp2 + 1, 32, ve - (sp2 + 1)) : -1;
+                                int sp3 = sp2 + 1 < ve ? Buffer.IndexOf(text, sp2 + 1, ve - (sp2 + 1), (byte)32) : -1;
                                 if (sp3 > sp2) {
                                     int fs = sp3 + 1;
                                     while (fs < ve && SdpMessage.IsTrimWs(text[fs] & 255)) { fs = fs + 1; }
                                     if (fs < ve) {
-                                        int spAfter = NativeMemory.Find(tp, fs, 32, ve - fs);
+                                        int spAfter = Buffer.IndexOf(text, fs, ve - fs, (byte)32);
                                         int fe = (spAfter > fs) ? spAfter : ve;
                                         sdp.payloadType = SdpMessage.ParseIntSlice(text, fs, fe);
                                     }
@@ -324,16 +321,16 @@ public class SdpMessage {
                             && (text[vs + 5] & 255) == 112
                             && (text[vs + 6] & 255) == 58) {
                             int afterColon = vs + 7;
-                            int sp = afterColon < ve ? NativeMemory.Find(tp, afterColon, 32, ve - afterColon) : -1;
+                            int sp = afterColon < ve ? Buffer.IndexOf(text, afterColon, ve - afterColon, (byte)32) : -1;
                             if (sp > vs + 6) {
-                                int slash = sp + 1 < ve ? NativeMemory.Find(tp, sp + 1, 47, ve - (sp + 1)) : -1;
+                                int slash = sp + 1 < ve ? Buffer.IndexOf(text, sp + 1, ve - (sp + 1), (byte)47) : -1;
                                 if (slash > sp) {
                                     int cs = sp + 1;
                                     int ce = slash;
                                     while (cs < ce && SdpMessage.IsTrimWs(text[cs] & 255)) { cs = cs + 1; }
                                     while (ce > cs && SdpMessage.IsTrimWs(text[ce - 1] & 255)) { ce = ce - 1; }
                                     sdp.codec = text.Substring(cs, ce - cs);
-                                    int slash2 = slash + 1 < ve ? NativeMemory.Find(tp, slash + 1, 47, ve - (slash + 1)) : -1;
+                                    int slash2 = slash + 1 < ve ? Buffer.IndexOf(text, slash + 1, ve - (slash + 1), (byte)47) : -1;
                                     int re = slash2 > slash ? slash2 : ve;
                                     sdp.sampleRate = SdpMessage.ParseIntSlice(text, slash + 1, re);
                                 }

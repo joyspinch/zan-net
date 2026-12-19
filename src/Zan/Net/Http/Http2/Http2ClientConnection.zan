@@ -121,7 +121,7 @@ public class Http2ClientConnection : IDisposable {
 
         // 1+2. 合并发送 24 字节连接序言 + 15 字节初始 SETTINGS 帧（一次写入，免 PREFACE.ToBytes 与两次发送切换）
         byte[] initBuf = new byte[39];
-        NativeMemory.Copy((nint)initBuf, (nint)Http2Frame.PREFACE, 24);
+        Buffer.CopyString(Http2Frame.PREFACE, 0, initBuf, 0, 24);
         Http2Frame.WriteHeader(initBuf, 24, 6, Http2FrameType.SETTINGS, 0, 0);
         initBuf[34] = 2; // SETTINGS_ENABLE_PUSH = 0
         HttpDeadlineToken watch = HttpDeadline.Arm(s, 30000, 0);
@@ -197,7 +197,7 @@ public class Http2ClientConnection : IDisposable {
 
         // 1+2. 合并发送 24 字节连接序言 + 15 字节初始 SETTINGS 帧（一次写入，免 PREFACE.ToBytes 与两次发送切换）
         byte[] initBuf = new byte[39];
-        NativeMemory.Copy((nint)initBuf, (nint)Http2Frame.PREFACE, 24);
+        Buffer.CopyString(Http2Frame.PREFACE, 0, initBuf, 0, 24);
         Http2Frame.WriteHeader(initBuf, 24, 6, Http2FrameType.SETTINGS, 0, 0);
         initBuf[34] = 2; // SETTINGS_ENABLE_PUSH = 0
         HttpDeadlineToken watch = HttpDeadline.Arm(s, 30000, 0);
@@ -229,7 +229,7 @@ public class Http2ClientConnection : IDisposable {
                     int needBytes = 9 + frame.length;
                     if ((this.readPlainLen - hPos) >= needBytes) {
                         if (frame.length > 0) {
-                            NativeMemory.Copy((nint)payload, (nint)this.readPlainAhead + (nint)(hPos + 9), frame.length);
+                            Buffer.BlockCopy(this.readPlainAhead, hPos + 9, payload, 0, frame.length);
                         }
                         this.readPlainHead = hPos + needBytes;
                         if (this.readPlainHead == this.readPlainLen) { this.readPlainHead = 0; this.readPlainLen = 0; }
@@ -530,7 +530,7 @@ public class Http2ClientConnection : IDisposable {
                 int pktLen = 9 + size;
                 if (this.tls != null && pktLen <= this.sendScratchBuf.Length) {
                     Http2Frame.WriteHeader(this.sendScratchBuf, 0, size, ftype, flags, sid);
-                    if (size > 0) { NativeMemory.Copy((nint)this.sendScratchBuf + 9, (nint)encoded + offset, size); }
+                    if (size > 0) { Buffer.BlockCopy(encoded, offset, this.sendScratchBuf, 9, size); }
                     long sr = this.tls.TrySendViewSyncRaw(new StringView((nint)this.sendScratchBuf, pktLen));
                     if (sr != (long)pktLen) {
                         await this.SendUnlockedFromSyncResultAsync(this.sendScratchBuf, pktLen, sr);
@@ -557,7 +557,6 @@ public class Http2ClientConnection : IDisposable {
         } finally { this.ReleaseWireGate(); }
         try {
             if (bodyLength > 0) {
-                nint bodyPtr = (nint)body;
                 int offset = 0;
                 Gate windowWait = null;
                 try {
@@ -596,10 +595,10 @@ public class Http2ClientConnection : IDisposable {
                                 int pktLen = 9 + size;
                                 if (pktLen <= this.sendScratchBuf.Length) {
                                     Http2Frame.WriteHeader(this.sendScratchBuf, 0, size, Http2FrameType.DATA, dFlags, sid);
-                                    NativeMemory.Copy((nint)this.sendScratchBuf + 9, bodyPtr + (nint)offset, size);
+                                    Buffer.CopyString(body, offset, this.sendScratchBuf, 9, size);
                                     int _sent = await this.SendUnlockedAsync(this.sendScratchBuf, pktLen);
                                 } else {
-                                    byte[] packet = this.PacketPtr(Http2FrameType.DATA, dFlags, sid, bodyPtr + (nint)offset, size);
+                                    byte[] packet = this.PacketString(Http2FrameType.DATA, dFlags, sid, body, offset, size);
                                     int _sent = await this.SendUnlockedAsync(packet, packet.Length);
                                 }
                             } finally { this.ReleaseWireGate(); }
@@ -661,14 +660,17 @@ public class Http2ClientConnection : IDisposable {
             this.EndTransportOp();
         }
     }
-    private byte[] PacketPtr(int type, int flags, int id, nint dataPtr, int count) {
+    private byte[] PacketString(int type, int flags, int id, string data, int offset, int count) {
         byte[] packet = new byte[9 + count];
         Http2Frame.WriteHeader(packet, 0, count, type, flags, id);
-        if (count > 0 && dataPtr != (nint)0) { NativeMemory.Copy((nint)packet + 9, dataPtr, count); }
+        if (count > 0 && data != null) { Buffer.CopyString(data, offset, packet, 9, count); }
         return packet;
     }
     private byte[] Packet(int type, int flags, int id, byte[] data, int offset, int count) {
-        return this.PacketPtr(type, flags, id, data != null ? (nint)data + (nint)offset : (nint)0, count);
+        byte[] packet = new byte[9 + count];
+        Http2Frame.WriteHeader(packet, 0, count, type, flags, id);
+        if (count > 0 && data != null) { Buffer.BlockCopy(data, offset, packet, 9, count); }
+        return packet;
     }
 
     private async int SendUnlockedFromSyncResultAsync(byte[] buf, int len, long r) {
@@ -686,7 +688,7 @@ public class Http2ClientConnection : IDisposable {
         }
         while (offset < len && this.connected) {
             byte[] part = buf;
-            if (offset > 0) { part = new byte[len - offset]; NativeMemory.Copy((nint)part, (nint)buf + offset, part.Length); }
+            if (offset > 0) { part = new byte[len - offset]; Buffer.BlockCopy(buf, offset, part, 0, part.Length); }
             int sent = 0;
             if (this.tls != null) { sent = await this.tls.SendBytesAsync(part, len - offset); }
             else if (this.sock >= 0) { sent = await Socket.SendAsync(this.sock, part, len - offset); }
@@ -716,7 +718,7 @@ public class Http2ClientConnection : IDisposable {
         }
         while (offset < len && this.connected) {
             byte[] part = buf;
-            if (offset > 0) { part = new byte[len - offset]; NativeMemory.Copy((nint)part, (nint)buf + offset, part.Length); }
+            if (offset > 0) { part = new byte[len - offset]; Buffer.BlockCopy(buf, offset, part, 0, part.Length); }
             int sent = 0;
             if (this.tls != null) { sent = await this.tls.SendBytesAsync(part, len - offset); }
             else if (this.sock >= 0) { sent = await Socket.SendAsync(this.sock, part, len - offset); }
@@ -745,13 +747,13 @@ public class Http2ClientConnection : IDisposable {
         if (this.tls == null) { return false; }
         int got = this.readPlainLen - this.readPlainHead;
         if (got >= count) {
-            NativeMemory.Copy((nint)buf, (nint)this.readPlainAhead + (nint)this.readPlainHead, count);
+            Buffer.BlockCopy(this.readPlainAhead, this.readPlainHead, buf, 0, count);
             this.readPlainHead = this.readPlainHead + count;
             if (this.readPlainHead == this.readPlainLen) { this.readPlainHead = 0; this.readPlainLen = 0; }
             return true;
         }
         if (this.readPlainHead > 0 && got > 0) {
-            NativeMemory.Copy((nint)this.readPlainAhead, (nint)this.readPlainAhead + (nint)this.readPlainHead, got);
+            Buffer.BlockCopy(this.readPlainAhead, this.readPlainHead, this.readPlainAhead, 0, got);
             this.readPlainHead = 0;
             this.readPlainLen = got;
         } else if (got == 0) {
@@ -768,7 +770,7 @@ public class Http2ClientConnection : IDisposable {
             }
         }
         if (this.readPlainLen >= count) {
-            NativeMemory.Copy((nint)buf, (nint)this.readPlainAhead, count);
+            Buffer.BlockCopy(this.readPlainAhead, 0, buf, 0, count);
             this.readPlainHead = count;
             if (this.readPlainHead == this.readPlainLen) { this.readPlainHead = 0; this.readPlainLen = 0; }
             return true;
@@ -784,7 +786,7 @@ public class Http2ClientConnection : IDisposable {
             int buffered = this.readPlainLen - this.readPlainHead;
             if (buffered > 0) {
                 int take = buffered < count ? buffered : count;
-                NativeMemory.Copy((nint)buf, (nint)this.readPlainAhead + (nint)this.readPlainHead, take);
+                Buffer.BlockCopy(this.readPlainAhead, this.readPlainHead, buf, 0, take);
                 this.readPlainHead = this.readPlainHead + take;
                 if (this.readPlainHead == this.readPlainLen) { this.readPlainHead = 0; this.readPlainLen = 0; }
                 got = take;
@@ -798,7 +800,7 @@ public class Http2ClientConnection : IDisposable {
                     if (n <= 0) { break; }
                     this.readPlainLen = n;
                     int take = n < need ? n : need;
-                    NativeMemory.Copy((nint)buf + got, (nint)this.readPlainAhead, take);
+                    Buffer.BlockCopy(this.readPlainAhead, 0, buf, got, take);
                     this.readPlainHead = take;
                     if (this.readPlainHead == this.readPlainLen) { this.readPlainHead = 0; this.readPlainLen = 0; }
                     got = got + take;
@@ -822,7 +824,7 @@ public class Http2ClientConnection : IDisposable {
                 if (tmp == null || tmp.Length < remain) { tmp = new byte[remain]; }
                 int n = await Socket.RecvOv(this.sock, tmp, remain);
                 if (n <= 0) { break; }
-                NativeMemory.Copy((nint)buf + (nint)got, (nint)tmp, n);
+                Buffer.BlockCopy(tmp, 0, buf, got, n);
                 got = got + n;
             }
         }

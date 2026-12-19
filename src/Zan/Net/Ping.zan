@@ -1,4 +1,5 @@
 using System;
+using System.Net;
 using System.Threading;
 
 namespace Zan.Net;
@@ -91,7 +92,7 @@ public class Ping {
         result.address = address;
         result.roundtripTime = 0;
         result.dataSize = 0;
-        int rc = Ping.NativeIcmpPing(address, timeoutMs);
+        int rc = NetworkRuntime.IcmpPing(address, timeoutMs);
         if (rc >= 0) {
             result.status = PingStatus.Success;
             result.roundtripTime = rc;
@@ -110,13 +111,6 @@ public class Ping {
         return result;
         #endif
     }
-
-    #if !WINDOWS
-    // 平台 ICMP 实现：返回往返毫秒（&gt;= 0），或
-    // -1 超时 / -2 不可达 / -3 socket 或权限错误 / -4 地址无法解析。
-    [DllImport("crt", EntryPoint = "zan_plat_icmp_ping")]
-    private static extern int NativeIcmpPing(string address, int timeoutMs);
-    #endif
 
     #if WINDOWS
     [DllImport("iphlpapi", EntryPoint = "IcmpCreateFile")]

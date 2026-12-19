@@ -40,11 +40,10 @@ public class DnsPacket {
     private static int MeasureDomainName(string domain) {
         if (domain == null || domain.Length == 0) { return 1; }
         int dlen = domain.Length;
-        nint dp = (nint)domain;
         int total = 1; // 末尾 0 字节
         int i = 0;
         while (i < dlen) {
-            int dot = NativeMemory.Find(dp, i, 46, dlen - i);
+            int dot = Buffer.IndexOf(domain, i, dlen - i, (byte)46);
             int end = dot < 0 ? dlen : dot;
             int segLen = end - i;
             if (segLen > 0) {
@@ -64,11 +63,9 @@ public class DnsPacket {
             return pos + 1;
         }
         int dlen = domain.Length;
-        nint dp = (nint)domain;
-        nint dstPtr = (nint)dst;
         int i = 0;
         while (i < dlen) {
-            int dot = NativeMemory.Find(dp, i, 46, dlen - i);
+            int dot = Buffer.IndexOf(domain, i, dlen - i, (byte)46);
             int end = dot < 0 ? dlen : dot;
             int segLen = end - i;
             if (segLen > 0) {
@@ -76,7 +73,7 @@ public class DnsPacket {
                 dst[pos] = (byte)segLen;
                 pos = pos + 1;
                 if (segLen >= 16) {
-                    NativeMemory.Copy(dstPtr + (nint)pos, dp + (nint)i, segLen);
+                    Buffer.CopyString(domain, i, dst, pos, segLen);
                 } else {
                     for (int k = 0; k < segLen; k = k + 1) {
                         dst[pos + k] = (byte)(domain[i + k] & 255);
@@ -98,10 +95,9 @@ public class DnsPacket {
             return;
         }
         int dlen = domain.Length;
-        nint dp = (nint)domain;
         int i = 0;
         while (i < dlen) {
-            int dot = NativeMemory.Find(dp, i, 46, dlen - i);
+            int dot = Buffer.IndexOf(domain, i, dlen - i, (byte)46);
             int end = dot < 0 ? dlen : dot;
             int segLen = end - i;
             if (segLen > 0) {
@@ -158,7 +154,7 @@ public class DnsPacket {
     }
 
     // 迭代式零递归 RFC 1035 域名解压器（支持 0xC0 压缩指针，最大 16 跳防循环 DoS）
-    private static string ReadNameSpan(Span<byte> d, nint dPtr, int len, ref int outPos, int depth) {
+    private static string ReadNameSpan(byte[] d, int len, ref int outPos, int depth) {
         if (depth > 16 || len <= 0 || outPos < 0 || outPos >= len) {
             return "";
         }
@@ -166,7 +162,6 @@ public class DnsPacket {
         int jumps = depth;
         bool jumped = false;
         byte[] tmp = new byte[256];
-        nint tmpPtr = (nint)tmp;
         int oLen = 0;
 
         bool terminated = false;
@@ -205,16 +200,15 @@ public class DnsPacket {
                 int nc = tmp.Length * 2;
                 while (nc < need) { nc = nc * 2; }
                 byte[] grown = new byte[nc];
-                if (oLen > 0) { NativeMemory.Copy((nint)grown, tmpPtr, oLen); }
+                if (oLen > 0) { Buffer.BlockCopy(tmp, 0, grown, 0, oLen); }
                 tmp = grown;
-                tmpPtr = (nint)tmp;
             }
             if (oLen > 0) {
                 tmp[oLen] = 46; // '.'
                 oLen = oLen + 1;
             }
             if (b >= 16) {
-                NativeMemory.Copy(tmpPtr + (nint)oLen, dPtr + (nint)pos, b);
+                Buffer.BlockCopy(d, pos, tmp, oLen, b);
             } else {
                 for (int k = 0; k < b; k = k + 1) {
                     tmp[oLen + k] = d[pos + k];
@@ -230,7 +224,7 @@ public class DnsPacket {
             outPos = -1;
             return "";
         }
-        return oLen == 0 ? "" : NativeMemory.GetString(tmpPtr, 0, oLen);
+        return oLen == 0 ? "" : Buffer.GetString(tmp, 0, oLen);
     }
 
     // 零分配跳过线上的域名（用于 Authority 区段，畸形/截断时设置 outPos = -1）
@@ -292,7 +286,7 @@ public class DnsPacket {
         buf[o] = 46; o = DnsPacket.WriteByteDec(buf, o + 1, d[pos + 1] & 255);
         buf[o] = 46; o = DnsPacket.WriteByteDec(buf, o + 1, d[pos + 2] & 255);
         buf[o] = 46; o = DnsPacket.WriteByteDec(buf, o + 1, d[pos + 3] & 255);
-        return NativeMemory.GetString((nint)buf, 0, o);
+        return Buffer.GetString(buf, 0, o);
     }
 
     private static string FormatIPv6Full(Span<byte> d, int pos) {
@@ -315,7 +309,7 @@ public class DnsPacket {
             buf[o + 3] = (byte)(n3 < 10 ? 48 + n3 : 87 + n3);
             o = o + 4;
         }
-        return NativeMemory.GetString((nint)buf, 0, 39);
+        return Buffer.GetString(buf, 0, 39);
     }
 
     // 读取解压 RFC 1035 域名标签（含压缩指针 0xC0 处理与循环死锁防御）
@@ -323,9 +317,7 @@ public class DnsPacket {
         if (offsetBox == null || offsetBox.Count == 0 || data == null || len <= 0) { return ""; }
         if (len > data.Length) { len = data.Length; }
         int pos = offsetBox[0];
-        nint dPtr = (nint)data;
-        Span<byte> d = new Span<byte>(dPtr, len);
-        string name = DnsPacket.ReadNameSpan(d, dPtr, len, ref pos, depth);
+        string name = DnsPacket.ReadNameSpan(data, len, ref pos, depth);
         offsetBox[0] = pos;
         return name;
     }
@@ -336,8 +328,7 @@ public class DnsPacket {
             return null;
         }
         if (length > data.Length) { length = data.Length; }
-        nint dPtr = (nint)data;
-        Span<byte> d = new Span<byte>(dPtr, length);
+        Span<byte> d = new Span<byte>((nint)data, length);
 
         DnsPacket pkt = new DnsPacket();
         pkt.transactionId = ((d[0] & 255) << 8) | (d[1] & 255);
@@ -358,7 +349,7 @@ public class DnsPacket {
 
         // 1. 解析 Question 区段
         for (int q = 0; q < qdCount; q = q + 1) {
-            string qname = DnsPacket.ReadNameSpan(d, dPtr, length, ref cursor, 0);
+            string qname = DnsPacket.ReadNameSpan(data, length, ref cursor, 0);
             int pos = cursor;
             if (pos < 0 || pos + 4 > length) { return null; }
             int qtype = ((d[pos] & 255) << 8) | (d[pos + 1] & 255);
@@ -374,7 +365,7 @@ public class DnsPacket {
 
         // 2. 解析 Answer 区段
         for (int a = 0; a < anCount; a = a + 1) {
-            string name = DnsPacket.ReadNameSpan(d, dPtr, length, ref cursor, 0);
+            string name = DnsPacket.ReadNameSpan(data, length, ref cursor, 0);
             int pos = cursor;
             if (pos < 0 || pos + 10 > length) { return null; }
             int rtype = ((d[pos] & 255) << 8) | (d[pos + 1] & 255);
@@ -393,12 +384,12 @@ public class DnsPacket {
                 val = DnsPacket.FormatIPv6Full(d, pos);
             } else if (rtype == DnsRecordType.CNAME || rtype == DnsRecordType.NS || rtype == DnsRecordType.PTR) {
                 int np = pos;
-                val = DnsPacket.ReadNameSpan(d, dPtr, length, ref np, 0);
+                val = DnsPacket.ReadNameSpan(data, length, ref np, 0);
                 if (np < 0) { return null; }
             } else if (rtype == DnsRecordType.MX && rdlen >= 3) {
                 int pref = ((d[pos] & 255) << 8) | (d[pos + 1] & 255);
                 int mxPos = pos + 2;
-                string mxEx = DnsPacket.ReadNameSpan(d, dPtr, length, ref mxPos, 0);
+                string mxEx = DnsPacket.ReadNameSpan(data, length, ref mxPos, 0);
                 if (mxPos < 0) { return null; }
                 val = Convert.ToString(pref) + " " + mxEx;
             } else if (rtype == DnsRecordType.SRV && rdlen >= 7) {
@@ -406,16 +397,15 @@ public class DnsPacket {
                 int weight = ((d[pos + 2] & 255) << 8) | (d[pos + 3] & 255);
                 int port = ((d[pos + 4] & 255) << 8) | (d[pos + 5] & 255);
                 int srvPos = pos + 6;
-                string target = DnsPacket.ReadNameSpan(d, dPtr, length, ref srvPos, 0);
+                string target = DnsPacket.ReadNameSpan(data, length, ref srvPos, 0);
                 if (srvPos < 0) { return null; }
                 val = Convert.ToString(priority) + " " + Convert.ToString(weight) + " " + Convert.ToString(port) + " " + target;
             } else if (rtype == DnsRecordType.TXT && rdlen > 0) {
                 int firstLen = d[pos] & 255;
                 if (1 + firstLen == rdlen) {
-                    val = firstLen > 0 ? NativeMemory.GetString(dPtr, pos + 1, firstLen) : "";
+                    val = firstLen > 0 ? Buffer.GetString(data, pos + 1, firstLen) : "";
                 } else {
                     byte[] tbuf = new byte[rdlen];
-                    nint tPtr = (nint)tbuf;
                     int tOut = 0;
                     int cur = pos;
                     int end = pos + rdlen;
@@ -424,12 +414,12 @@ public class DnsPacket {
                         cur = cur + 1;
                         if (cur + txtLen > end) { return null; }
                         if (txtLen > 0) {
-                            NativeMemory.Copy(tPtr + (nint)tOut, dPtr + (nint)cur, txtLen);
+                            Buffer.BlockCopy(data, cur, tbuf, tOut, txtLen);
                             tOut = tOut + txtLen;
                         }
                         cur = cur + txtLen;
                     }
-                    val = tOut > 0 ? NativeMemory.GetString(tPtr, 0, tOut) : "";
+                    val = tOut > 0 ? Buffer.GetString(tbuf, 0, tOut) : "";
                 }
             }
 
@@ -450,7 +440,7 @@ public class DnsPacket {
 
         // 4. 解析 Additional 区段（提取 RFC 6891 EDNS0 OPT 伪记录）
         for (int r = 0; r < arCount; r = r + 1) {
-            string name = DnsPacket.ReadNameSpan(d, dPtr, length, ref cursor, 0);
+            string name = DnsPacket.ReadNameSpan(data, length, ref cursor, 0);
             int pos = cursor;
             if (pos < 0 || pos + 10 > length) { return null; }
             int rtype = ((d[pos] & 255) << 8) | (d[pos + 1] & 255);

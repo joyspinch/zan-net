@@ -92,9 +92,9 @@ public class IoPipe : IDisposable {
         if (toWrite <= 0) { return 0; }
         int first = this.capacity - this.wpos;
         if (first > toWrite) { first = toWrite; }
-        NativeMemory.Copy(this.dataPtr + (nint)this.wpos, srcPtr, first);
+        Buffer.CopyView(new StringView(srcPtr, first), this.slab, this.wpos);
         if (toWrite > first) {
-            NativeMemory.Copy(this.dataPtr, srcPtr + (nint)first, toWrite - first);
+            Buffer.CopyView(new StringView(srcPtr + (nint)first, toWrite - first), this.slab, 0);
         }
         this.wpos = (this.wpos + toWrite) & this.mask;
         this.count = this.count + toWrite;
@@ -232,9 +232,12 @@ public class IoPipe : IDisposable {
         int phys = (this.rpos + logicalOffset) & this.mask;
         int first = this.capacity - phys;
         if (first > toCopy) { first = toCopy; }
-        NativeMemory.Copy(dstPtr, this.dataPtr + (nint)phys, first);
-        if (toCopy > first) {
-            NativeMemory.Copy(dstPtr + (nint)first, this.dataPtr, toCopy - first);
+        Span<byte> dst = new Span<byte>(dstPtr, toCopy);
+        for (int i = 0; i < first; i = i + 1) {
+            dst[i] = this.slab[phys + i];
+        }
+        for (int i = 0; i < toCopy - first; i = i + 1) {
+            dst[first + i] = this.slab[i];
         }
         return toCopy;
     }

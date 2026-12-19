@@ -151,8 +151,8 @@ public class SmtpClient : IDisposable {
         int span = this.incap - this.intail;
         if (this.inhead > 0 && span < extra) {
             // 压缩已消费的前缀。
-            NativeMemory.Copy((nint)this.inbuf, (nint)this.inbuf + (nint)this.inhead,
-                              this.intail - this.inhead);
+            Buffer.BlockCopy(this.inbuf, this.inhead, this.inbuf, 0,
+                             this.intail - this.inhead);
             this.intail = this.intail - this.inhead;
             this.inhead = 0;
         }
@@ -161,7 +161,7 @@ public class SmtpClient : IDisposable {
         while (this.intail + extra > ncap) { ncap = ncap * 2; }
         byte[] nb = new byte[ncap + 1];
         if (this.intail > 0) {
-            NativeMemory.Copy((nint)nb, (nint)this.inbuf, this.intail);
+            Buffer.BlockCopy(this.inbuf, 0, nb, 0, this.intail);
         }
         this.inbuf = nb;
         this.incap = ncap;
@@ -184,7 +184,7 @@ public class SmtpClient : IDisposable {
             if (watch != null && HttpDeadline.Expired(watch)) { return 0; }
             if (n <= 0) { return 0; }
             this.ensureRoom(n);
-            NativeMemory.Copy((nint)this.inbuf + (nint)this.intail, (nint)this.recvTmp, n);
+            Buffer.BlockCopy(this.recvTmp, 0, this.inbuf, this.intail, n);
             this.intail = this.intail + n;
             return n;
         }
@@ -195,7 +195,7 @@ public class SmtpClient : IDisposable {
             : await Socket.RecvOv(sock, this.recvTmp, 16384);
         if (n2 <= 0) { return 0; }
         this.ensureRoom(n2);
-        NativeMemory.Copy((nint)this.inbuf + (nint)this.intail, (nint)this.recvTmp, n2);
+        Buffer.BlockCopy(this.recvTmp, 0, this.inbuf, this.intail, n2);
         this.intail = this.intail + n2;
         return n2;
     }

@@ -11,7 +11,7 @@ public class ModbusRtuFrame {
         this.UnitId = unitId;
         if (pdu != null && pdu.Length > 0) {
             this.Pdu = new byte[pdu.Length];
-            NativeMemory.Copy((nint)this.Pdu, (nint)pdu, pdu.Length);
+            Buffer.BlockCopy(pdu, 0, this.Pdu, 0, pdu.Length);
         } else {
             this.Pdu = new byte[0];
         }
@@ -22,7 +22,7 @@ public class ModbusRtuFrame {
         byte[] frame = new byte[len];
         frame[0] = this.UnitId;
         if (this.Pdu.Length > 0) {
-            NativeMemory.Copy((nint)frame + 1, (nint)this.Pdu, this.Pdu.Length);
+            Buffer.BlockCopy(this.Pdu, 0, frame, 1, this.Pdu.Length);
         }
         int crc = ModbusCrc16.Compute(frame, 0, len - 2);
         frame[len - 2] = (byte)(crc & 255);
@@ -35,7 +35,7 @@ public class ModbusRtuFrame {
         if (!ModbusCrc16.Verify(frame)) { return null; }
         int pduLen = frame.Length - 3;
         byte[] pdu = new byte[pduLen];
-        NativeMemory.Copy((nint)pdu, (nint)frame + 1, pduLen);
+        Buffer.BlockCopy(frame, 1, pdu, 0, pduLen);
         return new ModbusRtuFrame(frame[0], pdu);
     }
 

@@ -284,11 +284,11 @@ public class MqttBroker : IDisposable {
         packet[offset] = (byte)(topicLen & 255);
         offset = offset + 1;
         if (topicLen > 0) {
-            NativeMemory.PutString((nint)packet, offset, topic, topicLen);
+            Buffer.CopyString(topic, 0, packet, offset, topicLen);
             offset = offset + topicLen;
         }
         if (payloadLen > 0 && payload != null) {
-            NativeMemory.PutString((nint)packet, offset, payload, payloadLen);
+            Buffer.CopyString(payload, 0, packet, offset, payloadLen);
             offset = offset + payloadLen;
         }
         return packet;
@@ -765,7 +765,7 @@ public class MqttBroker : IDisposable {
         cur = cur + 2;
         if (cur + wireIdLen > remainLen) { return false; }
         int keepIdLen = wireIdLen > 128 ? 128 : wireIdLen;
-        if (keepIdLen > 0 && NativeMemory.Find((nint)body + (nint)cur, 0, 0, keepIdLen) >= 0) { return false; }
+        if (keepIdLen > 0 && Buffer.IndexOf(body, cur, keepIdLen, (byte)0) >= 0) { return false; }
         sess.clientId = body.ToStr(cur, keepIdLen);
         cur = cur + wireIdLen;
         if (sess.willFlag) {
@@ -773,7 +773,7 @@ public class MqttBroker : IDisposable {
             int wtLen = ((body[cur] & 255) << 8) + (body[cur + 1] & 255);
             cur = cur + 2;
             if (wtLen <= 0 || cur + wtLen > remainLen) { return false; }
-            if (NativeMemory.Find((nint)body + (nint)cur, 0, 0, wtLen) >= 0) { return false; }
+            if (Buffer.IndexOf(body, cur, wtLen, (byte)0) >= 0) { return false; }
             sess.willTopic = body.ToStr(cur, wtLen);
             for (int wti = 0; wti < sess.willTopic.Length; wti = wti + 1) {
                 int wc = sess.willTopic[wti] & 255;
@@ -851,7 +851,7 @@ public class MqttBroker : IDisposable {
         int offset = 2 + topicLen;
         if (topicLen <= 0 || offset > remainLen
                 || (qos > 0 && offset + 2 > remainLen)) { return false; }
-        if (NativeMemory.Find((nint)body + 2, 0, 0, topicLen) >= 0) { return false; }
+        if (Buffer.IndexOf(body, 2, topicLen, (byte)0) >= 0) { return false; }
         string topic = body.ToStr(2, topicLen);
         bool badTopic = false;
         for (int ti = 0; ti < topic.Length; ti = ti + 1) {
@@ -913,7 +913,7 @@ public class MqttBroker : IDisposable {
             int fLen = ((body[offset] & 255) << 8) + (body[offset + 1] & 255);
             offset = offset + 2;
             if (fLen <= 0 || offset + fLen + 1 > remainLen) { malformed = true; break; }
-            if (NativeMemory.Find((nint)body + (nint)offset, 0, 0, fLen) >= 0) { malformed = true; break; }
+            if (Buffer.IndexOf(body, offset, fLen, (byte)0) >= 0) { malformed = true; break; }
             string filter = body.ToStr(offset, fLen);
             offset = offset + fLen;
             int reqQos = body[offset] & 255;

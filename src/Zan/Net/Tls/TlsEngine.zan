@@ -869,7 +869,12 @@ public partial class TlsEngine {
         if (avail <= 0) { return 0; }
         int toRead = avail > maxLen ? maxLen : avail;
         if (toRead > 0) {
-            NativeMemory.Copy(dstPtr, (nint)this.appReadBuf.Buffer() + (nint)this.appReadBuf.Head(), toRead);
+            byte[] src = this.appReadBuf.Buffer();
+            int head = this.appReadBuf.Head();
+            Span<byte> dst = new Span<byte>(dstPtr, toRead);
+            for (int i = 0; i < toRead; i = i + 1) {
+                dst[i] = src[head + i];
+            }
             this.appReadBuf.RemovePrefix(toRead);
         }
         return toRead;

@@ -101,7 +101,7 @@ public class ModbusClient : IDisposable {
                 this.connected = false;
                 return buf;
             }
-            NativeMemory.Copy((nint)buf + (nint)got, (nint)tmp, n);
+            Buffer.BlockCopy(tmp, 0, buf, got, n);
             got = got + n;
         }
         return buf;
@@ -181,7 +181,7 @@ public class ModbusClient : IDisposable {
         req[5] = (byte)((pduLen + 1) & 255);
         req[6] = (byte)(this.unitId);
         if (pduLen > 0) {
-            NativeMemory.Copy((nint)req + (nint)7, (nint)pdu, pduLen);
+            Buffer.BlockCopy(pdu, 0, req, 7, pduLen);
         }
         int _s = await this.conn.SendBytesAsync(req, 7 + pduLen);
 
@@ -222,7 +222,7 @@ public class ModbusClient : IDisposable {
         }
         byte[] outb = new byte[len];
         if (len > 1) {
-            NativeMemory.Copy((nint)outb, (nint)body, len - 1);
+            Buffer.BlockCopy(body, 0, outb, 0, len - 1);
         }
         return outb;
     }

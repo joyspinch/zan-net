@@ -43,7 +43,7 @@ public class MqttReader {
         if (this.start == 0) { return; }
         int rem = this.len - this.start;
         if (rem > 0) {
-            NativeMemory.Copy((nint)this.buf, (nint)this.buf + (nint)this.start, rem);
+            Buffer.BlockCopy(this.buf, this.start, this.buf, 0, rem);
         }
         this.len = rem;
         this.start = 0;
@@ -63,7 +63,7 @@ public class MqttReader {
         if (nc > maxCap) { nc = maxCap; }
         byte[] nb = new byte[nc + 1];
         if (this.len > 0) {
-            NativeMemory.Copy((nint)nb, (nint)this.buf, this.len);
+            Buffer.BlockCopy(this.buf, 0, nb, 0, this.len);
         }
         this.buf = nb;
         this.cap = nc;
@@ -86,7 +86,7 @@ public class MqttReader {
             return n;
         }
         this.Ensure(this.len + n);
-        NativeMemory.Copy((nint)this.buf + (nint)this.len, (nint)this.tmp, n);
+        Buffer.BlockCopy(this.tmp, 0, this.buf, this.len, n);
         this.len = this.len + n;
         return n;
     }
@@ -154,7 +154,7 @@ public class MqttReader {
 
                 byte[] body = new byte[bodyLen + 1];
                 if (bodyLen > 0) {
-                    NativeMemory.Copy((nint)body, (nint)this.buf + (nint)this.start + (nint)headerLen, bodyLen);
+                    Buffer.BlockCopy(this.buf, this.start + headerLen, body, 0, bodyLen);
                 }
 
                 this.start = this.start + sz;
