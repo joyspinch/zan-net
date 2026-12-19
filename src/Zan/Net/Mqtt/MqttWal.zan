@@ -206,7 +206,7 @@ public class MqttWal {
 
     public static string DecodeString(string b64) {
         if (b64 == null || b64.Length == 0) { return ""; }
-        byte[] b = Convert.FromBase64String(b64);
+        byte[]? b = Convert.FromBase64String(b64);
         if (b == null || b.Length == 0) { return ""; }
         return b.ToStr(0, b.Length);
     }

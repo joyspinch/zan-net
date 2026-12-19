@@ -1189,7 +1189,7 @@ public class HttpRequest {
         string b64 = auth.Substring(6).Trim();
         if (b64.Length == 0) { return false; }
         try {
-            byte[] bytes = Convert.FromBase64String(b64);
+            byte[]? bytes = Convert.FromBase64String(b64);
             if (bytes == null || bytes.Length == 0) { return false; }
             string decoded = bytes.ToStr(0, bytes.Length);
             int colon = decoded.IndexOf(":");
