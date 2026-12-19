@@ -83,7 +83,7 @@ public class TcpClient : IDisposable {
         byte[] rec = new byte[32];
         for (int i = 0; i < count; i = i + 1) {
             int offset = i * 32;
-            NativeMemory.Copy((nint)rec, (nint)records + (nint)offset, 32);
+            Buffer.BlockCopy(records, offset, rec, 0, 32);
             int family = Socket.SockAddrFamily(rec, 32);
             if (family == 0) { continue; }
             int saLen = Socket.IsV6Family(family) ? 28 : 16;
@@ -341,8 +341,8 @@ public class TcpClient : IDisposable {
     private static string AllocBuffer(int size) {
         if (size <= 0) { return ""; }
         byte[] tmp = new byte[size];
-        NativeMemory.Fill((nint)tmp, 32, size);
-        return NativeMemory.GetString((nint)tmp, 0, size);
+        Buffer.Fill(tmp, 0, size, 32);
+        return Buffer.GetString(tmp, 0, size);
     }
 
     public static string RentRecvBuffer(int size) {

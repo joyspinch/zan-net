@@ -220,28 +220,27 @@ public class ExternalTarget {
             if (totalL > 2147483591L) { return null; }
             int total = (int)totalL;
             byte[] outBuf = new byte[total];
-            nint obp = (nint)outBuf;
             int dst = 0;
-            NativeMemory.Copy(obp, (nint)schemeStr, sLen);
+            Buffer.CopyString(schemeStr, 0, outBuf, dst, sLen);
             dst = sLen;
             outBuf[dst] = 58; outBuf[dst + 1] = 47; outBuf[dst + 2] = 47;
             dst = dst + 3;
             if (isV6) { outBuf[dst] = 91; dst = dst + 1; }
-            NativeMemory.Copy(obp + (nint)dst, (nint)hostStr, hLen);
+            Buffer.CopyString(hostStr, 0, outBuf, dst, hLen);
             dst = dst + hLen;
             if (isV6) { outBuf[dst] = 93; dst = dst + 1; }
             if (pLen > 0) {
                 outBuf[dst] = 58;
                 dst = dst + 1;
-                NativeMemory.Copy(obp + (nint)dst, (nint)pBuf + (nint)(8 - pLen), pLen);
+                Buffer.BlockCopy(pBuf, 8 - pLen, outBuf, dst, pLen);
                 dst = dst + pLen;
             }
-            NativeMemory.Copy(obp + (nint)dst, (nint)pathStr, pathLen);
+            Buffer.CopyString(pathStr, 0, outBuf, dst, pathLen);
             dst = dst + pathLen;
             if (qLen > 0) {
-                NativeMemory.Copy(obp + (nint)dst, (nint)queryStr, qLen);
+                Buffer.CopyString(queryStr, 0, outBuf, dst, qLen);
             }
-            canonicalStr = NativeMemory.GetString(obp, 0, total);
+            canonicalStr = Buffer.GetString(outBuf, 0, total);
         }
 
         ExternalTarget t = new ExternalTarget();
@@ -296,7 +295,7 @@ public class ExternalTarget {
             if (c >= 65 && c <= 90) { c = c + 32; }
             buf[i] = (byte)c;
         }
-        return NativeMemory.GetString((nint)buf, 0, len);
+        return Buffer.GetString(buf, 0, len);
     }
 
     // 解析切片 [at..end) 起的 ":端口"：1-65535 返回端口，空返回 0，畸形返回 -1。

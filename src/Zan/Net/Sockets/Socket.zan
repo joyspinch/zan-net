@@ -195,37 +195,42 @@ public class Socket : IDisposable {
     // （SafeSocketHandle / IntPtr）：Windows SOCKET 是 UINT_PTR，POSIX fd 是
     // 32 位 int。只有下面的 Sys* 包装函数符合真实 C 签名，
     // 在 POSIX 需要 fd 处截断为 `int`。
-    [DllImport("crt", EntryPoint = "zan_io_socket_send")]
-    public static extern long ReactorSend(nint sock, string buf, long len, int flags);
+    public static long ReactorSend(nint sock, string buf, long len, int flags) {
+        return NetRuntime.ReactorSend(sock, buf, len, flags);
+    }
 
-    [DllImport("crt", EntryPoint = "zan_io_socket_send")]
-    public static extern long ReactorSendPtr(nint sock, nint buf, long len, int flags);
+    public static long ReactorSendPtr(nint sock, nint buf, long len, int flags) {
+        return NetRuntime.ReactorSendPtr(sock, buf, len, flags);
+    }
 
-    [DllImport("crt", EntryPoint = "zan_io_socket_recv")]
-    public static extern long ReactorRecv(nint sock, string buf, long len, int flags);
+    public static long ReactorRecv(nint sock, string buf, long len, int flags) {
+        return NetRuntime.ReactorRecv(sock, buf, len, flags);
+    }
 
-    [DllImport("crt", EntryPoint = "zan_io_socket_recv")]
-    public static extern long ReactorRecvPtr(nint sock, nint buf, long len, int flags);
+    public static long ReactorRecvPtr(nint sock, nint buf, long len, int flags) {
+        return NetRuntime.ReactorRecvPtr(sock, buf, len, flags);
+    }
 
-    [DllImport("crt", EntryPoint = "zan_io_socket_ready")]
-    public static extern int ReactorReady(nint sock, int writeReady);
+    public static int ReactorReady(nint sock, int writeReady) {
+        return NetRuntime.ReactorReady(sock, writeReady);
+    }
 
     // 探测非阻塞连接的结果：0 表示已连接，
     // 失败时为正的 SO_ERROR 码（或 -1），连接进行中为 -2。
-    [DllImport("crt", EntryPoint = "zan_io_connect_status")]
-    public static extern int ConnectStatus(nint sock);
+    public static int ConnectStatus(nint sock) {
+        return NetRuntime.ConnectStatus(sock);
+    }
 
-    [DllImport("crt", EntryPoint = "zan_io_socket_alive")]
-    public static extern int SocketAlive(nint sock);
+    public static int SocketAlive(nint sock) {
+        return NetRuntime.SocketAlive(sock);
+    }
 
     // 关闭通知钩子：必须在 close 之前调用，把 reactor 中挂起
     // 在该 fd 上的就绪等待者以「对端关闭」形态唤醒并摘除注册，
     // 消除 fd 号复用后老等待者错投到新连接的窗口。
-    [DllImport("crt", EntryPoint = "zan_io_close_notify")]
-    public static extern void ReactorCloseNotify(nint sock);
-
-    [DllImport("crt", EntryPoint = "zan_io_socket_peer_ip")]
-    private static extern string NativePeerIp(nint sock);
+    public static void ReactorCloseNotify(nint sock) {
+        NetRuntime.ReactorCloseNotify(sock);
+    }
 
     private static int SysClose(nint s) { return Pal.Network.CloseSocket(s); }
     private static int SysShutdown(nint s, int how) { return Pal.Network.Shutdown(s, how); }
@@ -286,77 +291,16 @@ public class Socket : IDisposable {
         return value | (part << 24);
     }
 
-    // 主机名解析由运行时提供（rt_io.c），跨平台统一支持。
-    [DllImport("crt", EntryPoint = "zan_io_resolve_ipv4")]
-    private static extern int NativeResolveIpv4(string hostname);
-
-    // getaddrinfo 版解析：主机名或字面量 IP（IPv4/IPv6）→ 完整
-    // sockaddr 字节（16 或 28），返回实际长度（失败 0）。sockaddr
-    // 布局（含平台 family 字节序）全部在 C 端填充，不进 stdlib。
-    [DllImport("crt", EntryPoint = "zan_io_resolve_sa")]
-    private static extern int NativeResolveSockAddr(string name, int port, byte[] buf, int cap);
-
-    // 每个候选固定 32 字节：前 16/28 字节是 native sockaddr，余下清零。
-    [DllImport("crt", EntryPoint = "zan_io_resolve_all")]
-    private static extern int NativeResolveAll(string name, int port, byte[] buf, int cap);
-
-    // await native extern 只能安全跨挂起传递标量；把托管对象转换为其
-    // 原始地址后调用 C worker ABI，结果仍回到当前 async frame。
-    [DllImport("crt", EntryPoint = "zan_io_resolve_all_async")]
-    private static extern long NativeResolveAllAsync(nint name, int port, nint buf, int cap);
-
-    [DllImport("crt", EntryPoint = "zan_io_sockaddr_family")]
-    private static extern int NativeSockAddrFamily(nint sa, int len);
-
-    [DllImport("crt", EntryPoint = "zan_io_sockaddr_is_safe")]
-    private static extern int NativeSockAddrIsSafe(nint sa, int len,
-                                           int allowLoopback);
-
-    [DllImport("crt", EntryPoint = "zan_io_sockaddr_is_safe_ex")]
-    private static extern int NativeSockAddrIsSafeEx(nint sa, int len,
-                                           int allowLoopback, int allowPrivate);
-
-    [DllImport("crt", EntryPoint = "zan_io_connect_sa")]
-    private static extern long NativeConnectSockAddr(nint sock, nint sa, int len,
-                                             int timeoutMs);
-
-    // 把 sockaddr 的地址部分格式化为文本（IPv4 点分 / IPv6 冒号十六进制）。
-    // 注意：这两个 *_str 原生返回值按 ABI 是“采纳而非拷贝”，背后是
-    // 线程共享缓冲——存进托管字符串后，同 worker 的下一次调用或
-    // await 迁移都会让内容悄悄变化。跨 await 持有 IP 文本的代码
-    // （WebApp、UDP 回信）必须走下面的 SockAddrIpText/RemoteIp 拷贝封装。
-    [DllImport("crt", EntryPoint = "zan_io_sockaddr_ip_str")]
-    private static extern string NativeSockAddrIp(byte[] sa);
-
-    [DllImport("crt", EntryPoint = "zan_io_sockaddr_ip_str_into")]
-    private static extern int NativeSockAddrIpInto(byte[] sa, nint buf, int cap);
-
-    [DllImport("crt", EntryPoint = "zan_io_socket_peer_ip_into")]
-    private static extern int NativePeerIpInto(nint sock, nint buf, int cap);
-
-    // 从临时原生缓冲取出拷贝好的地址文本并释放缓冲。
-    private static string IpTextFromNative(nint buf, int n) {
-        if (n <= 0) { NativeMemory.Free(buf); return ""; }
-        string s = NativeMemory.GetString(buf, 0, n);
-        NativeMemory.Free(buf);
-        return s;
-    }
-
     // sockaddr → 地址文本（拷贝语义，可安全跨 await 持有）。
     private static string SockAddrIpText(byte[] sa) {
-        nint buf = NativeMemory.Alloc(64);  // INET6_ADDRSTRLEN 上限
-        if (buf == 0) { return ""; }
-        return IpTextFromNative(buf, NativeSockAddrIpInto(sa, buf, 64));
+        return NetRuntime.SockAddrIpText(sa);
     }
 
-    [DllImport("crt")]
-    private static extern long strlen(string str);
-
     // 用于带截止时限操作的单调时钟（与
-    // Stopwatch 同源；声明在此处，套接字层就不依赖
-    // System.Threading）。
-    [DllImport("crt", EntryPoint = "zan_monotonic_us")]
-    public static extern long NativeMonotonicUs();
+    // Stopwatch 同源；经 stdlib NetRuntime 桥接，避免非 stdlib DllImport）。
+    public static long NativeMonotonicUs() {
+        return NetRuntime.MonotonicUs();
+    }
 
     // 初始化套接字子系统（通过 PAL 平台层驱动）。
     public static void Initialize() {
@@ -452,7 +396,7 @@ public class Socket : IDisposable {
             return BuildSockAddrResolved(0, port);
         }
         byte[] addr = new byte[28];
-        int len = Socket.NativeResolveSockAddr(ip, port, addr, 28);
+        int len = NetRuntime.ResolveSockAddr(ip, port, addr, 28);
         if (len == 28) { return addr; }
         if (len == 16) {
             byte[] v4 = new byte[16];
@@ -501,7 +445,7 @@ public class Socket : IDisposable {
     // 候选数，失败返回 0。
     private static int ResolveAll(string host, int port, byte[] records) {
         if (host == "" || records == null) { return 0; }
-        return Socket.NativeResolveAll(host, port, records, records.Length);
+        return NetRuntime.ResolveAll(host, port, records, records.Length);
     }
 
     // 异步解析全部地址候选到调用方提供的固定缓冲区。返回候选
@@ -517,8 +461,8 @@ public class Socket : IDisposable {
         nint hostPtr = (nint)host;
         nint recordsPtr = (nint)records;
         try {
-            long n = await Socket.NativeResolveAllAsync(hostPtr, port, recordsPtr,
-                                                        records.Length);
+            long n = await NetRuntime.ResolveAllAsync(hostPtr, port, recordsPtr,
+                                                      records.Length);
             if (n <= 0) { return 0; }
             return (int)n;
         } catch (InvalidOperationException e) {
@@ -530,7 +474,7 @@ public class Socket : IDisposable {
     // 返回 sockaddr 记录的地址族常量（平台原生值）。
     internal static int SockAddrFamily(byte[] record, int len) {
         nint p = (nint)record;
-        return Socket.NativeSockAddrFamily(p, len);
+        return NetRuntime.SockAddrFamily(p, len);
     }
 
     // 该 sockaddr 是否为可安全连接的常规地址（非未指定/组播）；
@@ -541,7 +485,7 @@ public class Socket : IDisposable {
 
     internal static bool SockAddrIsSafe(byte[] record, int len, bool allowLoopback, bool allowPrivate) {
         nint p = (nint)record;
-        return Socket.NativeSockAddrIsSafeEx(p, len,
+        return NetRuntime.SockAddrIsSafeEx(p, len,
             allowLoopback ? 1 : 0, allowPrivate ? 1 : 0) != 0;
     }
 
@@ -562,7 +506,7 @@ public class Socket : IDisposable {
         nint p = (nint)record;
         // 底层非阻塞连接 ABI：在工作线程中等待连接建立并返回二进制地址。
         try {
-            long r = await Socket.NativeConnectSockAddr(sock, p, len, timeoutMs);
+            long r = await NetRuntime.ConnectSockAddr(sock, p, len, timeoutMs);
             return (int)r;
         } catch (InvalidOperationException e) {
             return -1;
@@ -684,7 +628,7 @@ public class Socket : IDisposable {
             addr = BuildSockAddr(ip, port);
         } else {
             addr = new byte[28];
-            int resolved = Socket.NativeResolveSockAddr(ip, port, addr, 28);
+            int resolved = NetRuntime.ResolveSockAddr(ip, port, addr, 28);
             if (resolved == 0) { return -1; }
             if (resolved == 16) {
                 byte[] v4 = new byte[16];
@@ -863,13 +807,13 @@ public class Socket : IDisposable {
 
     // 发送字符串（自动计算长度）。
     public static int SendString(nint sock, string data) {
-        int len = (int)strlen(data);
+        int len = data != null ? data.Length : 0;
         return Send(sock, data, len);
     }
 
-    // 异步发送整串字符串（长度由 strlen 计算）。
+    // 异步发送整串字符串。
     public static async int SendStringAsync(nint sock, string data) {
-        int len = (int)strlen(data);
+        int len = data != null ? data.Length : 0;
         int totalSent = 0;
         while (totalSent < len) {
             int sent = (int)ReactorSendPtr(sock, (nint)data + (nint)totalSent, (long)(len - totalSent), 0);
@@ -1160,7 +1104,7 @@ public class Socket : IDisposable {
     // 解析时返回 0。通过运行时 C shim 调用 gethostbyname/AF_INET，
     // 避免在 Zan 代码中硬编码 hostent 布局。
     public static int ResolveIpv4(string hostname) {
-        return Socket.NativeResolveIpv4(hostname);
+        return NetRuntime.ResolveIpv4(hostname);
     }
 
     // 异步将主机名解析为 IPv4 地址（返回值与
@@ -1175,7 +1119,7 @@ public class Socket : IDisposable {
     // 将主机名解析为 IP 地址。若无法解析则返回 ""；
     // 否则返回原主机名。
     private static string Resolve(string hostname) {
-        if (Socket.NativeResolveIpv4(hostname) == 0) { return ""; }
+        if (NetRuntime.ResolveIpv4(hostname) == 0) { return ""; }
         return hostname;
     }
 
@@ -1184,9 +1128,7 @@ public class Socket : IDisposable {
     // （此前直接采纳原生指针，WebApp 存下 ctx.RemoteIp 后会被
     // 下一个连接的调用悄悄改写——限流键因此被污染）。
     public static string RemoteIp(nint sock) {
-        nint buf = NativeMemory.Alloc(64);  // INET6_ADDRSTRLEN 上限
-        if (buf == 0) { return ""; }
-        return IpTextFromNative(buf, NativePeerIpInto(sock, buf, 64));
+        return NetRuntime.PeerIpText(sock);
     }
 
     // 已绑定套接字的本地端口号（基于 getsockname，支持 port=0 临时端口发现；失败返回 -1）。

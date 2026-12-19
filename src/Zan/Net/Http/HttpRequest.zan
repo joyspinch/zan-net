@@ -138,7 +138,7 @@ public class HttpRequest {
         return true;
     }
 
-    private static bool ParseRequestLineSpan(HttpRequest req, nint ptr, Span<byte> buf, int len, out int lineEnd) {
+    private static bool ParseRequestLineSpan(HttpRequest req, StringView head, Span<byte> buf, int len, out int lineEnd) {
         lineEnd = 0;
         for (; lineEnd < len && buf[lineEnd] != 10; lineEnd = lineEnd + 1) {
         }
@@ -185,7 +185,7 @@ public class HttpRequest {
             for (int mi = 0; mi < sp1; mi = mi + 1) {
                 if (!HttpRequest.IsTokenChar((int)buf[mi])) { return false; }
             }
-            req.method = NativeMemory.GetString(ptr, 0, sp1);
+            req.method = head.Slice(0, sp1).ToString();
         }
 
         // RFC 9112 §3: method OWS(single SP/HTAB) request-target OWS(single SP/HTAB) HTTP-version
@@ -237,12 +237,12 @@ public class HttpRequest {
             } else if (plen == 0) {
                 req.path = "";
             } else {
-                req.path = NativeMemory.GetString(ptr, pathStart, plen);
+                req.path = head.Slice(pathStart, plen).ToString();
             }
             if (qlen == 0) {
                 req.queryString = "";
             } else {
-                req.queryString = NativeMemory.GetString(ptr, qmark + 1, qlen);
+                req.queryString = head.Slice(qmark + 1, qlen).ToString();
             }
         } else {
             req.pathOffset = pathStart;
@@ -255,14 +255,14 @@ public class HttpRequest {
             } else if (plen == 0) {
                 req.path = "";
             } else {
-                req.path = NativeMemory.GetString(ptr, pathStart, plen);
+                req.path = head.Slice(pathStart, plen).ToString();
             }
             req.queryString = "";
         }
         return true;
     }
 
-    private static int ParseHeadersBlockSpan(HttpRequest req, nint ptr, Span<byte> buf, int len, int pos,
+    private static int ParseHeadersBlockSpan(HttpRequest req, StringView head, Span<byte> buf, int len, int pos,
             string prevHost, string prevCt, string prevUa,
             out bool clSeen, out bool teSeen, out int hostCount, out bool connClose, out bool connKeep,
             out int headersStart, out int headersStop, out bool hasExtraHeaders) {
@@ -335,35 +335,35 @@ public class HttpRequest {
                 if (vLen <= 0) {
                     req.host = "";
                 } else if (prevHost != null && prevHost.Length == vLen &&
-                    NativeMemory.Compare(ptr + vStart, (nint)prevHost, vLen) == 0) {
+                    head.Slice(vStart, vLen).Equals(prevHost)) {
                     req.host = prevHost;
                 } else {
-                    req.host = NativeMemory.GetString(ptr, vStart, vLen);
+                    req.host = head.Slice(vStart, vLen).ToString();
                 }
             } else if (nameLen == 12 && HttpRequest.SpanRegionIs(buf, pos, colonPos, "content-type")) {
                 if (vLen <= 0) {
                     req.contentType = "";
                 } else if (prevCt != null && prevCt.Length == vLen &&
-                    NativeMemory.Compare(ptr + vStart, (nint)prevCt, vLen) == 0) {
+                    head.Slice(vStart, vLen).Equals(prevCt)) {
                     req.contentType = prevCt;
                 } else {
-                    req.contentType = NativeMemory.GetString(ptr, vStart, vLen);
+                    req.contentType = head.Slice(vStart, vLen).ToString();
                 }
             } else if (nameLen == 13 && HttpRequest.SpanRegionIs(buf, pos, colonPos, "authorization")) {
                 if (req.authorization.Length == 0 && vStop > vStart) {
-                    req.authorization = NativeMemory.GetString(ptr, vStart, vStop - vStart);
+                    req.authorization = head.Slice(vStart, vStop - vStart).ToString();
                 }
             } else if (nameLen == 6 && HttpRequest.SpanRegionIs(buf, pos, colonPos, "cookie")) {
                 if (req.cookie.Length == 0 && vStop > vStart) {
-                    req.cookie = NativeMemory.GetString(ptr, vStart, vStop - vStart);
+                    req.cookie = head.Slice(vStart, vStop - vStart).ToString();
                 }
             } else if (nameLen == 10 && HttpRequest.SpanRegionIs(buf, pos, colonPos, "user-agent")) {
                 if (req.userAgent.Length == 0 && vLen > 0) {
                     if (prevUa != null && prevUa.Length == vLen &&
-                        NativeMemory.Compare(ptr + vStart, (nint)prevUa, vLen) == 0) {
+                        head.Slice(vStart, vLen).Equals(prevUa)) {
                         req.userAgent = prevUa;
                     } else {
-                        req.userAgent = NativeMemory.GetString(ptr, vStart, vLen);
+                        req.userAgent = head.Slice(vStart, vLen).ToString();
                     }
                 }
             } else if (nameLen == 14 && HttpRequest.SpanRegionIs(buf, pos, colonPos, "content-length")) {
@@ -436,7 +436,7 @@ public class HttpRequest {
         Span<byte> buf = new Span<byte>(head.ptr, len);
 
         int lineEnd = 0;
-        if (!HttpRequest.ParseRequestLineSpan(req, head.ptr, buf, len, out lineEnd)) {
+        if (!HttpRequest.ParseRequestLineSpan(req, head, buf, len, out lineEnd)) {
             req.parseStatus = 400;
             return;
         }
@@ -449,7 +449,7 @@ public class HttpRequest {
         int headersStart = 0;
         int headersStop = 0;
         bool hasExtraHeaders = false;
-        int pos = HttpRequest.ParseHeadersBlockSpan(req, head.ptr, buf, len, lineEnd + 1,
+        int pos = HttpRequest.ParseHeadersBlockSpan(req, head, buf, len, lineEnd + 1,
             prevHost, prevCt, prevUa,
             out clSeen, out teSeen, out hostCount, out connClose, out connKeep,
             out headersStart, out headersStop, out hasExtraHeaders);
@@ -477,7 +477,7 @@ public class HttpRequest {
             req.parseStatus = 400;
         }
         if ((keepRawHeaders || hasExtraHeaders) && headersStop > headersStart) {
-            req.rawHeaders = NativeMemory.GetString(head.ptr, headersStart, headersStop - headersStart);
+            req.rawHeaders = head.Slice(headersStart, headersStop - headersStart).ToString();
         }
 
         req.bodyStart = pos;
@@ -486,7 +486,7 @@ public class HttpRequest {
             int take = avail;
             if (clSeen && req.contentLength < avail) { take = req.contentLength; }
             if (take > 0) {
-                req.body = NativeMemory.GetString(head.ptr, pos, take);
+                req.body = head.Slice(pos, take).ToString();
                 req.bodyLength = take;
             }
         }

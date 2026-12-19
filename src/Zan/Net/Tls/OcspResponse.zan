@@ -87,7 +87,7 @@ public class OcspResponse {
         }
         OcspResponse resp = new OcspResponse();
         resp.rawBytes = new byte[length];
-        NativeMemory.Copy((nint)resp.rawBytes, (nint)der + (nint)offset, length);
+        Buffer.BlockCopy(der, offset, resp.rawBytes, 0, length);
 
         List<int> p = new List<int>();
         p.Add(offset);
@@ -270,7 +270,7 @@ public class OcspResponse {
         for (int j = 0; j < items.Count; j = j + 1) {
             byte[] b = items[j];
             if (b != null && b.Length > 0) {
-                NativeMemory.Copy((nint)res + (nint)off, (nint)b, b.Length);
+                Buffer.BlockCopy(b, 0, res, off, b.Length);
                 off = off + b.Length;
             }
         }

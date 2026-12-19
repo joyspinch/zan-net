@@ -123,7 +123,7 @@ internal class WsClientSession {
             byte[] encoded = this.EncodeRawMaskedFromPool(opcode, payload, payloadBytes, payloadOff, len, out total);
             int sent = 0;
             if (tls != null) {
-                long sr = tls.TrySendViewSyncRaw(new StringView((nint)encoded, total));
+                long sr = tls.TrySendBytesSyncRaw(encoded, 0, total);
                 if (sr == (long)total) { return true; }
                 int off = 0;
                 if (sr > 0L) { off = (int)sr; }

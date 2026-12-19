@@ -94,9 +94,9 @@ public class WsFrame {
     private void WritePayload(byte[] buf, int offset) {
         if (this.payloadLen <= 0) { return; }
         if (this.payloadBytes != null) {
-            NativeMemory.Copy((nint)buf + (nint)offset, (nint)this.payloadBytes + (nint)this.payloadOffset, this.payloadLen);
+            Buffer.BlockCopy(this.payloadBytes, this.payloadOffset, buf, offset, this.payloadLen);
         } else {
-            NativeMemory.PutString((nint)buf, offset, this.payload, this.payloadLen);
+            Buffer.CopyString(this.payload, 0, buf, offset, this.payloadLen);
         }
     }
 
@@ -190,9 +190,9 @@ public class WsFrame {
         pos = pos + 4;
         if (payloadLen > 0) {
             if (payloadBytes != null) {
-                NativeMemory.Copy((nint)buf + (nint)pos, (nint)payloadBytes + (nint)payloadOff, payloadLen);
+                Buffer.BlockCopy(payloadBytes, payloadOff, buf, pos, payloadLen);
             } else {
-                NativeMemory.PutString((nint)buf, pos, payload, payloadLen);
+                Buffer.CopyString(payload, 0, buf, pos, payloadLen);
             }
             WsFrame.XorMask(buf, pos, payloadLen,
                 (long)(m0 & 255), (long)(m1 & 255), (long)(m2 & 255), (long)(m3 & 255));
@@ -288,7 +288,7 @@ public class WsFrame {
             offset = offset + 4;
             byte[] payload = new byte[copyLen + 1];
             if (copyLen > 0) {
-                NativeMemory.Copy((nint)payload, (nint)data + (nint)offset, copyLen);
+                Buffer.CopyString(data, offset, payload, 0, copyLen);
                 WsFrame.XorMask(payload, 0, copyLen, m0, m1, m2, m3);
             }
             f.payload = payload.ToStr(0, copyLen);
@@ -324,7 +324,7 @@ public class WsFrame {
             }
             byte[] slice = new byte[this.payloadLen];
             if (this.payloadLen > 0) {
-                NativeMemory.Copy((nint)slice, (nint)this.payloadBytes + (nint)this.payloadOffset, this.payloadLen);
+                Buffer.BlockCopy(this.payloadBytes, this.payloadOffset, slice, 0, this.payloadLen);
             }
             return WsHandshake.IsValidClosePayload(slice, this.payloadLen);
         }

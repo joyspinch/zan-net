@@ -24,7 +24,7 @@ public class WsWriter {
         while (nc < need) { nc = nc * 2; }
         byte[] nb = new byte[nc + 1];
         if (this.len > 0) {
-            NativeMemory.Copy((nint)nb, (nint)this.buf, this.len);
+            Buffer.BlockCopy(this.buf, 0, nb, 0, this.len);
         }
         this.buf = nb;
         this.cap = nc;
@@ -34,7 +34,7 @@ public class WsWriter {
     public void Append(string data, int n) {
         if (n <= 0) { return; }
         this.Ensure(this.len + n);
-        NativeMemory.PutString((nint)this.buf, this.len, data, n);
+        Buffer.CopyString(data, 0, this.buf, this.len, n);
         this.len = this.len + n;
     }
 
@@ -67,7 +67,7 @@ public class WsWriter {
         }
         pos = pos + hlen;
         if (n > 0 && data != null) {
-            NativeMemory.PutString((nint)b, pos, data, n);
+            Buffer.CopyString(data, 0, b, pos, n);
         }
         this.len = pos + n;
     }
@@ -84,7 +84,7 @@ public class WsWriter {
         }
         if (sent > 0) {
             int rem = want - sent;
-            NativeMemory.Copy((nint)this.buf, (nint)this.buf + (nint)sent, rem);
+            Buffer.BlockCopy(this.buf, sent, this.buf, 0, rem);
             this.len = rem;
             return -1;
         }

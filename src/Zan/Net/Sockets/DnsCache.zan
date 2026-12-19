@@ -46,7 +46,7 @@ public class DnsCache {
         // 只复制完整记录。锁外持有不可变的地址数组，替换和清空不影响本次读取。
         int count = found.count;
         if (count > outRecords.Length / RecordSize) { count = outRecords.Length / RecordSize; }
-        NativeMemory.Copy((nint)outRecords, (nint)found.records, count * RecordSize);
+        Buffer.BlockCopy(found.records, 0, outRecords, 0, count * RecordSize);
         return count;
     }
 
@@ -57,7 +57,7 @@ public class DnsCache {
         int copyLen = count * RecordSize;
         string key = DnsCache.MakeKey(host, port);
         byte[] copy = new byte[copyLen];
-        NativeMemory.Copy((nint)copy, (nint)records, copyLen);
+        Buffer.BlockCopy(records, 0, copy, 0, copyLen);
         DnsCacheEntry entry = new DnsCacheEntry(copy, count, 0L);
         lock (DnsCache.gate) {
             long now = Stopwatch.GetMilliseconds();

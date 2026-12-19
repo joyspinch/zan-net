@@ -61,7 +61,7 @@ public class WebSocketConnection : IDisposable {
         byte[] buf = new byte[frameLen];
         int off = WebSocketConnection.WriteServerFrameHeader(buf, WsOpcode.Text, len);
         if (len > 0) {
-            NativeMemory.Copy((nint)buf + (nint)off, (nint)text, len);
+            Buffer.CopyString(text, 0, buf, off, len);
         }
         return buf;
     }
@@ -123,7 +123,7 @@ public class WebSocketConnection : IDisposable {
         this.lastSendTask = Task.Spawn(this.SendEncodedAsync(encoded, frameLen));
     }
 
-    private async int SendRawFramePtrAsync(int opcode, nint dataPtr, int len) {
+    private async int SendRawTextFrameAsync(int opcode, string data, int len) {
         if (len < 0) { return -1; }
         AsyncRwLock lk = this.sendLock;
         if (lk == null) { return -1; }
@@ -134,8 +134,28 @@ public class WebSocketConnection : IDisposable {
             int total = hlen + len;
             byte[] buf = this.EnsureSendScratch(total);
             int off = WebSocketConnection.WriteServerFrameHeader(buf, opcode, len);
-            if (len > 0 && dataPtr != (nint)0) {
-                NativeMemory.Copy((nint)buf + (nint)off, dataPtr, len);
+            if (len > 0 && data != null) {
+                Buffer.CopyString(data, 0, buf, off, len);
+            }
+            return await this.client.SendBytesAsync(buf, total);
+        } finally {
+            lk.ExitWrite();
+        }
+    }
+
+    private async int SendRawBytesFrameAsync(int opcode, byte[] data, int len) {
+        if (len < 0) { return -1; }
+        AsyncRwLock lk = this.sendLock;
+        if (lk == null) { return -1; }
+        await lk.EnterWrite();
+        try {
+            if (this.client == null) { return -1; }
+            int hlen = WsFrame.HeaderLen(len);
+            int total = hlen + len;
+            byte[] buf = this.EnsureSendScratch(total);
+            int off = WebSocketConnection.WriteServerFrameHeader(buf, opcode, len);
+            if (len > 0 && data != null) {
+                Buffer.BlockCopy(data, 0, buf, off, len);
             }
             return await this.client.SendBytesAsync(buf, total);
         } finally {
@@ -146,26 +166,25 @@ public class WebSocketConnection : IDisposable {
     // 异步发送文本帧（RFC 6455 Opcode 1）：复用 sendScratch，零 WsFrame/byte[] 临时分配
     public async int SendAsync(string text) {
         if (!this.connected || text == null) { return -1; }
-        return await this.SendRawFramePtrAsync(WsOpcode.Text, (nint)text, text.Length);
+        return await this.SendRawTextFrameAsync(WsOpcode.Text, text, text.Length);
     }
 
     // 异步发送二进制帧（RFC 6455 Opcode 2）
     public async int SendBytesAsync(byte[] data, int len) {
         if (!this.connected || data == null || len <= 0 || len > data.Length) { return -1; }
-        return await this.SendRawFramePtrAsync(WsOpcode.Binary, (nint)data, len);
+        return await this.SendRawBytesFrameAsync(WsOpcode.Binary, data, len);
     }
 
     internal async int SendPongAsync(string payload, int len) {
         if (!this.connected || len < 0) { return -1; }
-        nint ptr = (payload != null && len > 0) ? (nint)payload : (nint)0;
-        return await this.SendRawFramePtrAsync(WsOpcode.Pong, ptr, len);
+        return await this.SendRawTextFrameAsync(WsOpcode.Pong, payload, len);
     }
 
     // 发送 Ping 探活帧（RFC 6455 Opcode 9）
     public async void PingAsync() {
         if (!this.connected) { return; }
         try {
-            int _r = await this.SendRawFramePtrAsync(WsOpcode.Ping, (nint)0, 0);
+            int _r = await this.SendRawTextFrameAsync(WsOpcode.Ping, null, 0);
         } catch (Exception ex) {
             this.connected = false;
         }
@@ -177,7 +196,7 @@ public class WebSocketConnection : IDisposable {
         if (!this.connected) { return; }
         this.connected = false;
         try {
-            int _r = await this.SendRawFramePtrAsync(WsOpcode.Close, (nint)0, 0);
+            int _r = await this.SendRawTextFrameAsync(WsOpcode.Close, null, 0);
         } catch (Exception ex) {
             // best-effort: ignore non-fatal transport send/flush failure
         } finally {

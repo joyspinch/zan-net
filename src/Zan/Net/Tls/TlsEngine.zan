@@ -1,4 +1,5 @@
 using System;
+using System.Platform;
 using Zan.Security.Cryptography;
 
 namespace Zan.Net.Tls;
@@ -6,8 +7,9 @@ namespace Zan.Net.Tls;
 // 字节数组大端序安全读取器。
 public partial class TlsEngine {
     #if WINDOWS
-    [DllImport("crt", EntryPoint = "zan_io_crypto_windows_ssl_policy")]
-    private static extern int WindowsSslPolicy(nint certs, int totalLen, int count, nint host, int hostLen);
+    private static int WindowsSslPolicy(nint certs, int totalLen, int count, nint host, int hostLen) {
+        return NetRuntime.WindowsSslPolicy(certs, totalLen, count, host, hostLen);
+    }
     #endif
 
     // 状态常量
@@ -397,7 +399,7 @@ public partial class TlsEngine {
             // 零额外中转拷贝，直接从 inNet 内部滑动缓冲区切出 header 与 payload
             byte[] inBuf = this.inNet.Buffer();
             int inHead = this.inNet.Head();
-            NativeMemory.Copy(this.recHeader, (nint)inBuf + (nint)inHead, 5);
+            Buffer.BlockCopy(inBuf, inHead, this.recHeader, 0, 5);
 
             int pOffset = inHead + 5;
             this.inNet.RemovePrefix(5 + rlen);
@@ -561,10 +563,10 @@ public partial class TlsEngine {
             int total = 4 + msgLen;
             if (this.handshakeBuf.Length() < total) { return 0; }
             byte[] fullMsg = new byte[total];
-            NativeMemory.Copy(fullMsg, (nint)this.handshakeBuf.Buffer() + (nint)this.handshakeBuf.Head(), total);
+            Buffer.BlockCopy(this.handshakeBuf.Buffer(), this.handshakeBuf.Head(), fullMsg, 0, total);
             this.handshakeBuf.RemovePrefix(total);
             byte[] msgBody = new byte[msgLen];
-            if (msgLen > 0) { NativeMemory.Copy(msgBody, (nint)fullMsg + 4, msgLen); }
+            if (msgLen > 0) { Buffer.BlockCopy(fullMsg, 4, msgBody, 0, msgLen); }
             int r = this.ProcessOneHandshakeMessage(fullMsg[0] & 255, fullMsg, msgBody);
             if (r < 0) { return -1; }
         }
@@ -762,14 +764,66 @@ public partial class TlsEngine {
 
     // 加密应用数据字节数组并放入待发网络缓冲区。
     public int SendAppData(byte[] data, int offset, int len) {
-        if (data == null || offset < 0 || len < 0 || offset + len > data.Length) { return -1; }
-        return this.SendAppData((nint)data + (nint)offset, len);
+        if (this.state != StateConnected || this.writeCipher == null) {
+            this.Fail("TLS 连接未就绪，无法发送数据");
+            return -1;
+        }
+        if (data == null || offset < 0 || len < 0 || offset > data.Length || len > data.Length - offset) { return -1; }
+        if (len == 0) { return 0; }
+        int sent = 0;
+        while (sent < len) {
+            int chunk = len - sent;
+            if (chunk > 16384) { chunk = 16384; }
+            int recLen = this.writeCipher.RecordLen(chunk);
+            this.outNet.EnsureCap(recLen);
+            int encLen = this.writeCipher.EncryptToBuf(
+                TlsRecord.ContentTypeApplicationData,
+                data,
+                offset + sent,
+                chunk,
+                this.outNet.Buffer(),
+                this.outNet.Head() + this.outNet.Length()
+            );
+            if (encLen <= 0) {
+                this.Fail("应用数据记录加密失败");
+                return -1;
+            }
+            this.outNet.Advance(encLen);
+            sent = sent + chunk;
+        }
+        return sent;
     }
 
     // 加密应用数据字符串并放入待发网络缓冲区。
     public int SendAppData(string data, int offset, int len) {
-        if (data == null || offset < 0 || len < 0 || offset + len > data.Length) { return -1; }
-        return this.SendAppData((nint)data + (nint)offset, len);
+        if (this.state != StateConnected || this.writeCipher == null) {
+            this.Fail("TLS 连接未就绪，无法发送数据");
+            return -1;
+        }
+        if (data == null || offset < 0 || len < 0 || offset > data.Length || len > data.Length - offset) { return -1; }
+        if (len == 0) { return 0; }
+        int sent = 0;
+        while (sent < len) {
+            int chunk = len - sent;
+            if (chunk > 16384) { chunk = 16384; }
+            int recLen = this.writeCipher.RecordLen(chunk);
+            this.outNet.EnsureCap(recLen);
+            int encLen = this.writeCipher.EncryptToBuf(
+                TlsRecord.ContentTypeApplicationData,
+                data,
+                offset + sent,
+                chunk,
+                this.outNet.Buffer(),
+                this.outNet.Head() + this.outNet.Length()
+            );
+            if (encLen <= 0) {
+                this.Fail("应用数据记录加密失败");
+                return -1;
+            }
+            this.outNet.Advance(encLen);
+            sent = sent + chunk;
+        }
+        return sent;
     }
 
     // 从已解密的应用缓冲区提取明文数据到字节数组。
@@ -784,7 +838,7 @@ public partial class TlsEngine {
         int toRead = avail > maxLen ? maxLen : avail;
         if (toRead > maxAllowed) { toRead = maxAllowed; }
         if (toRead > 0) {
-            NativeMemory.Copy((nint)outBuf + (nint)offset, (nint)this.appReadBuf.Buffer() + (nint)this.appReadBuf.Head(), toRead);
+            Buffer.BlockCopy(this.appReadBuf.Buffer(), this.appReadBuf.Head(), outBuf, offset, toRead);
             this.appReadBuf.RemovePrefix(toRead);
         }
         return toRead;
@@ -827,7 +881,7 @@ public partial class TlsEngine {
 
     internal static void WipeSecret(byte[] secret) {
         if (secret != null && secret.Length > 0) {
-            NativeMemory.Fill((nint)secret, 0, secret.Length);
+            Buffer.Fill(secret, 0, secret.Length, (byte)0);
         }
     }
 
@@ -873,7 +927,7 @@ public partial class TlsEngine {
         if (this.appReadBuf != null) {
             byte[] appBuf = this.appReadBuf.Buffer();
             if (appBuf != null && appBuf.Length > 0) {
-                NativeMemory.Fill((nint)appBuf, 0, appBuf.Length);
+                Buffer.Fill(appBuf, 0, appBuf.Length, (byte)0);
             }
             this.appReadBuf.RemovePrefix(this.appReadBuf.Length());
         }

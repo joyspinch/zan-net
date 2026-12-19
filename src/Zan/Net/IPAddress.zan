@@ -133,7 +133,7 @@ public class IPAddress {
         if (ipVal < 0L) { return false; }
 
         int clen = cidr.Length;
-        int slash = NativeMemory.Find((nint)cidr, 0, 47, clen); // '/'
+        int slash = Buffer.IndexOf(cidr, 0, clen, 47); // '/'
         if (slash <= 0 || slash + 1 >= clen) { return false; }
         int pLen = clen - slash - 1;
         if (pLen > 2) { return false; }

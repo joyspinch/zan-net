@@ -20,7 +20,7 @@ public class TlsByteWriter {
         // 如果尾部空间不够，但 head 前面积压了空隙，先原地位移滑动窗口
         if (this.head > 0 && this.head + need > this.buf.Length) {
             if (this.len > 0) {
-                NativeMemory.Copy(this.buf, (nint)this.buf + (nint)this.head, this.len);
+                Buffer.BlockCopy(this.buf, this.head, this.buf, 0, this.len);
             }
             this.head = 0;
         }
@@ -34,7 +34,7 @@ public class TlsByteWriter {
         if (newCap < need) { newCap = need + 256; }
         byte[] n = new byte[newCap];
         if (this.len > 0) {
-            NativeMemory.Copy(n, (nint)this.buf + (nint)this.head, this.len);
+            Buffer.BlockCopy(this.buf, this.head, n, 0, this.len);
         }
         this.buf = n;
         this.head = 0;
@@ -67,7 +67,7 @@ public class TlsByteWriter {
         if (b == null || count <= 0 || offset < 0 || offset > b.Length || count > b.Length - offset) { return; }
         this.EnsureCap(count);
         if (this.head + this.len + count > this.buf.Length) { return; }
-        NativeMemory.Copy((nint)this.buf + (nint)(this.head + this.len), (nint)b + (nint)offset, count);
+        Buffer.BlockCopy(b, offset, this.buf, this.head + this.len, count);
         this.len = this.len + count;
     }
 
@@ -100,7 +100,7 @@ public class TlsByteWriter {
     public byte[] ToArray() {
         byte[] res = new byte[this.len];
         if (this.len > 0) {
-            NativeMemory.Copy(res, (nint)this.buf + (nint)this.head, this.len);
+            Buffer.BlockCopy(this.buf, this.head, res, 0, this.len);
         }
         return res;
     }

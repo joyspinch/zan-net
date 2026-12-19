@@ -97,7 +97,7 @@ public static class SlabBufferPool {
         if (slab == null) { return; }
         int len = slab.Length;
         if (clear && len > 0) {
-            NativeMemory.Fill((nint)slab, 0, len);
+            Buffer.Fill(slab, 0, len, 0);
         }
         if (len != SlabBufferPool.Slab4K && len != SlabBufferPool.Slab16K && len != SlabBufferPool.Slab64K) {
             return;

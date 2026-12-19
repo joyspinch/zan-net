@@ -62,7 +62,7 @@ public class WssConnection : IDisposable {
         byte[] buf = new byte[frameLen];
         int off = WssConnection.WriteServerFrameHeader(buf, WsOpcode.Text, len);
         if (len > 0) {
-            NativeMemory.Copy((nint)buf + (nint)off, (nint)text, len);
+            Buffer.CopyString(text, 0, buf, off, len);
         }
         return buf;
     }
@@ -108,7 +108,7 @@ public class WssConnection : IDisposable {
                 lk.ExitWrite();
                 return;
             }
-            long sr = st.TrySendViewSyncRaw(new StringView((nint)encoded, frameLen));
+            long sr = st.TrySendBytesSyncRaw(encoded, 0, frameLen);
             if (sr == (long)frameLen) {
                 lk.ExitWrite();
                 return;
@@ -129,7 +129,7 @@ public class WssConnection : IDisposable {
     }
 
     private async int SendEncodedLockedAsync(byte[] encoded, int frameLen) {
-        long sr = this.stream.TrySendViewSyncRaw(new StringView((nint)encoded, frameLen));
+        long sr = this.stream.TrySendBytesSyncRaw(encoded, 0, frameLen);
         if (sr == (long)frameLen) { return frameLen; }
         if (sr == -1L) { return -1; }
         int offset = sr <= -2L ? (int)((-sr) - 2L) : (sr > 0L ? (int)sr : 0);
@@ -142,7 +142,7 @@ public class WssConnection : IDisposable {
         return sent < 0 ? -1 : frameLen;
     }
 
-    private async int SendRawFramePtrAsync(int opcode, nint dataPtr, int len) {
+    private async int SendRawTextFrameAsync(int opcode, string data, int len) {
         if (len < 0) { return -1; }
         AsyncRwLock lk = this.sendLock;
         if (lk == null) { return -1; }
@@ -153,8 +153,28 @@ public class WssConnection : IDisposable {
             int total = hlen + len;
             byte[] buf = this.EnsureSendScratch(total);
             int off = WssConnection.WriteServerFrameHeader(buf, opcode, len);
-            if (len > 0 && dataPtr != (nint)0) {
-                NativeMemory.Copy((nint)buf + (nint)off, dataPtr, len);
+            if (len > 0 && data != null) {
+                Buffer.CopyString(data, 0, buf, off, len);
+            }
+            return await this.SendEncodedLockedAsync(buf, total);
+        } finally {
+            lk.ExitWrite();
+        }
+    }
+
+    private async int SendRawBytesFrameAsync(int opcode, byte[] data, int len) {
+        if (len < 0) { return -1; }
+        AsyncRwLock lk = this.sendLock;
+        if (lk == null) { return -1; }
+        await lk.EnterWrite();
+        try {
+            if (this.stream == null) { return -1; }
+            int hlen = WsFrame.HeaderLen(len);
+            int total = hlen + len;
+            byte[] buf = this.EnsureSendScratch(total);
+            int off = WssConnection.WriteServerFrameHeader(buf, opcode, len);
+            if (len > 0 && data != null) {
+                Buffer.BlockCopy(data, 0, buf, off, len);
             }
             return await this.SendEncodedLockedAsync(buf, total);
         } finally {
@@ -165,20 +185,20 @@ public class WssConnection : IDisposable {
     // 异步发送文本帧（RFC 6455 Opcode 1）：零 text.ToBytes() / 零 WsFrame 中间分配
     public async int SendAsync(string text) {
         if (!this.connected || text == null) { return -1; }
-        return await this.SendRawFramePtrAsync(WsOpcode.Text, (nint)text, text.Length);
+        return await this.SendRawTextFrameAsync(WsOpcode.Text, text, text.Length);
     }
 
     // 异步发送二进制帧（RFC 6455 Opcode 2）
     public async int SendBytesAsync(byte[] data, int len) {
         if (!this.connected || data == null || len <= 0 || len > data.Length) { return -1; }
-        return await this.SendRawFramePtrAsync(WsOpcode.Binary, (nint)data, len);
+        return await this.SendRawBytesFrameAsync(WsOpcode.Binary, data, len);
     }
 
     // 发送 Ping 探活帧（RFC 6455 Opcode 9）
     public async void PingAsync() {
         if (!this.connected) { return; }
         try {
-            int _r = await this.SendRawFramePtrAsync(WsOpcode.Ping, (nint)0, 0);
+            int _r = await this.SendRawTextFrameAsync(WsOpcode.Ping, null, 0);
         } catch (Exception ex) {
             this.connected = false;
         }
@@ -190,7 +210,7 @@ public class WssConnection : IDisposable {
         if (!this.connected) { return; }
         this.connected = false;
         try {
-            int _r = await this.SendRawFramePtrAsync(WsOpcode.Close, (nint)0, 0);
+            int _r = await this.SendRawTextFrameAsync(WsOpcode.Close, null, 0);
         } catch (Exception ex) {
             // best-effort: ignore non-fatal transport send/flush failure
         } finally {

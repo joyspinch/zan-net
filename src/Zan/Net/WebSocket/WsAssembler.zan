@@ -59,14 +59,14 @@ public class WsAssembler {
                 int cap = this.bufCap > 0 ? this.bufCap : Math.Min(1024, limit);
                 while (cap < newLen) { cap = cap > limit / 2 ? limit : cap * 2; }
                 byte[] nb = new byte[cap + 1];
-                if (this.dataLen > 0) { NativeMemory.Copy((nint)nb, (nint)this.dataBuf, this.dataLen); }
+                if (this.dataLen > 0) { Buffer.BlockCopy(this.dataBuf, 0, nb, 0, this.dataLen); }
                 this.dataBuf = nb;
                 this.bufCap = cap;
             }
             if (bytes != null) {
-                NativeMemory.Copy((nint)this.dataBuf + (nint)this.dataLen, (nint)bytes + (nint)frame.payloadOffset, count);
+                Buffer.BlockCopy(bytes, frame.payloadOffset, this.dataBuf, this.dataLen, count);
             } else {
-                NativeMemory.PutString((nint)this.dataBuf, this.dataLen, frame.payload, count);
+                Buffer.CopyString(frame.payload, 0, this.dataBuf, this.dataLen, count);
             }
         }
         if (first) { this.opcode = frame.opcode; }
@@ -107,8 +107,8 @@ public class WsAssembler {
         int dl = this.dataLen;
         byte[] b = new byte[dl + 1];
         if (dl > 0) {
-            if (this.message != null) { NativeMemory.PutString(b, 0, this.message, dl); }
-            else { NativeMemory.Copy((nint)b, (nint)this.dataBuf, dl); }
+            if (this.message != null) { Buffer.CopyString(this.message, 0, b, 0, dl); }
+            else { Buffer.BlockCopy(this.dataBuf, 0, b, 0, dl); }
         }
         this.Reset();
         return b;

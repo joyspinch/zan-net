@@ -99,7 +99,7 @@ public class TlsContext {
         lock (rootsLock) {
             if (cachedPem != null && cachedPem.Length == raw.Length
                     && cachedCertLimit == MAX_TRUST_CERT_BYTES && cachedCountLimit == MAX_TRUST_CERTS
-                    && NativeMemory.Compare((nint)raw, (nint)cachedPem, raw.Length) == 0) {
+                    && Buffer.Compare(raw, 0, cachedPem, 0, raw.Length) == 0) {
                 snapshot = cachedRoots;
             }
         }

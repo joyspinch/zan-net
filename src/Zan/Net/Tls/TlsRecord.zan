@@ -58,7 +58,7 @@ public class TlsRecord {
         record[3] = (byte)((len >> 8) & 255);
         record[4] = (byte)(len & 255);
         if (len > 0) {
-            NativeMemory.Copy((nint)record + 5, (nint)data + (nint)offset, len);
+            Buffer.BlockCopy(data, offset, record, 5, len);
         }
         return record;
     }

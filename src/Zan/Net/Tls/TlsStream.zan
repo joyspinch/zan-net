@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Platform;
 using System.Threading;
 using Zan.Net.Sockets;
 using Zan.Net.Http;
@@ -10,8 +11,9 @@ namespace Zan.Net.Tls;
 // 纯 Zan 原生 TLS 上下文。
 // 记录与握手无 OpenSSL 依赖；Windows 客户端系统信任经 Crypt32 SSL 链策略验证。
 public class TlsStream : IDisposable {
-    [DllImport("crt", EntryPoint = "zan_monotonic_us")]
-    private static extern long MonotonicUs();
+    private static long MonotonicUs() {
+        return NetRuntime.MonotonicUs();
+    }
 
     public TlsEngine engine;
     // 握手引擎的只读视图：协商出的版本、校验结果、对端证书链、ALPN 等
@@ -192,7 +194,7 @@ public class TlsStream : IDisposable {
                 this.open = false;
                 return -1;
             }
-            NativeMemory.Copy((nint)this.pendingOut + (nint)this.pendingLen, pending, pending.Length);
+            Buffer.BlockCopy(pending, 0, this.pendingOut, this.pendingLen, pending.Length);
             this.pendingLen = this.pendingLen + pending.Length;
         }
         if (r == 1) { return 1; }
@@ -210,7 +212,7 @@ public class TlsStream : IDisposable {
     public void HandshakeFeed(string data) {
         if (data == null || data.Length == 0 || !this.open || this.engine == null) { return; }
         byte[] b = new byte[data.Length];
-        NativeMemory.Copy(b, data, data.Length);
+        Buffer.CopyString(data, 0, b, 0, data.Length);
         this.engine.FeedNetwork(b, 0, b.Length);
     }
 
@@ -233,7 +235,7 @@ public class TlsStream : IDisposable {
         if (size < need) { size = need + 256; }
         byte[] nb = new byte[size + 1];
         if (this.pendingLen > 0) {
-            NativeMemory.Copy(nb, this.pendingOut, this.pendingLen);
+            Buffer.BlockCopy(this.pendingOut, 0, nb, 0, this.pendingLen);
         }
         this.pendingOut = nb;
         return true;
@@ -292,8 +294,7 @@ public class TlsStream : IDisposable {
                         this.flushBuffer = new byte[toSend];
                     }
                     output = this.flushBuffer;
-                    NativeMemory.Copy((nint)output,
-                        (nint)this.engine.OutNetBuffer() + (nint)this.engine.OutNetHead(), toSend);
+                    Buffer.BlockCopy(this.engine.OutNetBuffer(), this.engine.OutNetHead(), output, 0, toSend);
                     this.engine.DropOutNet(toSend);
                 }
                 int sentTotal = 0;
@@ -669,6 +670,67 @@ public class TlsStream : IDisposable {
         }
     }
 
+    // 同步非阻塞加密并直发字节数组切片（零协程分配、零 flushBuffer 拷贝、托管边界安全）。
+    // 返回值语义与 TrySendViewSyncRaw 一致。
+    public long TrySendBytesSyncRaw(byte[] data, int offset, int len) {
+        if (!this.open || this.engine == null) {
+            return -1L;
+        }
+        if (len < 0 || (len > 0 && (data == null || offset < 0 || offset > data.Length || len > data.Length - offset))) {
+            return -1L;
+        }
+        lock (this.ioSync) {
+            if (!this.open || this.engine == null) {
+                return -1L;
+            }
+            if (this.flushBusy || this.sock < 0) {
+                return -2L;
+            }
+            if (!this.nonBlocking) {
+                Socket.SetNonBlocking(this.sock);
+                this.nonBlocking = true;
+            }
+            while (this.engine.OutNetLength() > 0) {
+                int remPre = this.engine.OutNetLength();
+                long rawPre = Socket.ReactorSendPtr(this.sock,
+                    (nint)this.engine.OutNetBuffer() + (nint)this.engine.OutNetHead(), (long)remPre, 0);
+                if (rawPre > 0) {
+                    this.engine.DropOutNet((int)rawPre);
+                } else if (rawPre == -1) {
+                    return -2L;
+                } else {
+                    return -1L;
+                }
+            }
+            if (len <= 0) {
+                return 0L;
+            }
+            int totalPlain = 0;
+            while (totalPlain < len) {
+                int chunk = len - totalPlain;
+                if (chunk > 16384) { chunk = 16384; }
+                int r = this.engine.SendAppData(data, offset + totalPlain, chunk);
+                if (r < 0) {
+                    return -1L;
+                }
+                totalPlain = totalPlain + chunk;
+                while (this.engine.OutNetLength() > 0) {
+                    int remNet = this.engine.OutNetLength();
+                    long raw = Socket.ReactorSendPtr(this.sock,
+                        (nint)this.engine.OutNetBuffer() + (nint)this.engine.OutNetHead(), (long)remNet, 0);
+                    if (raw > 0) {
+                        this.engine.DropOutNet((int)raw);
+                    } else if (raw == -1) {
+                        return -2L - (long)totalPlain;
+                    } else {
+                        return -1L;
+                    }
+                }
+            }
+            return (long)totalPlain;
+        }
+    }
+
     // 同步非阻塞加密并直发 StringView（零协程分配、零 flushBuffer 拷贝）。
     // 返回值：>=0 全部发送完成的明文字节数；-1 出错；<= -2 表示遇到 EAGAIN 或并发 flush 争用，
     // 已加密入 outNet 的明文字节数为 (-ret - 2)，调用方需转入 SendViewAsync(view.Slice(sent, ...))。
@@ -763,8 +825,7 @@ public class TlsStream : IDisposable {
                         this.flushBuffer = new byte[toSend];
                     }
                     output = this.flushBuffer;
-                    NativeMemory.Copy((nint)output,
-                        (nint)this.engine.OutNetBuffer() + (nint)this.engine.OutNetHead(), toSend);
+                    Buffer.BlockCopy(this.engine.OutNetBuffer(), this.engine.OutNetHead(), output, 0, toSend);
                     this.engine.DropOutNet(toSend);
                 }
                 int sentTotal = 0;
@@ -827,8 +888,7 @@ public class TlsStream : IDisposable {
                         this.flushBuffer = new byte[toSend];
                     }
                     output = this.flushBuffer;
-                    NativeMemory.Copy((nint)output,
-                        (nint)this.engine.OutNetBuffer() + (nint)this.engine.OutNetHead(), toSend);
+                    Buffer.BlockCopy(this.engine.OutNetBuffer(), this.engine.OutNetHead(), output, 0, toSend);
                     this.engine.DropOutNet(toSend);
                 }
                 int sentTotal = 0;
@@ -875,15 +935,15 @@ public class TlsStream : IDisposable {
                 this.engine = null;
             }
             if (this.scratch != null && this.scratch.Length > 0) {
-                NativeMemory.Fill((nint)this.scratch, 0, this.scratch.Length);
+                Buffer.Fill(this.scratch, 0, this.scratch.Length, (byte)0);
                 this.scratch = null;
             }
             if (this.flushBuffer != null && this.flushBuffer.Length > 0) {
-                NativeMemory.Fill((nint)this.flushBuffer, 0, this.flushBuffer.Length);
+                Buffer.Fill(this.flushBuffer, 0, this.flushBuffer.Length, (byte)0);
                 this.flushBuffer = null;
             }
             if (this.pendingOut != null && this.pendingOut.Length > 0) {
-                NativeMemory.Fill((nint)this.pendingOut, 0, this.pendingOut.Length);
+                Buffer.Fill(this.pendingOut, 0, this.pendingOut.Length, (byte)0);
                 this.pendingOut = null;
             }
             this.pendingLen = 0;

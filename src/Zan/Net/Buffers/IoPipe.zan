@@ -102,13 +102,24 @@ public class IoPipe : IDisposable {
     }
 
     public int Write(byte[] src, int offset, int len) {
-        if (src == null || offset < 0 || len <= 0 || offset > src.Length - len) { return 0; }
-        return this.Write((nint)src + (nint)offset, len);
+        if (this.disposed || src == null || offset < 0 || len <= 0 || offset > src.Length - len) { return 0; }
+        int free = this.capacity - this.count;
+        int toWrite = len < free ? len : free;
+        if (toWrite <= 0) { return 0; }
+        int first = this.capacity - this.wpos;
+        if (first > toWrite) { first = toWrite; }
+        Buffer.BlockCopy(src, offset, this.slab, this.wpos, first);
+        if (toWrite > first) {
+            Buffer.BlockCopy(src, offset + first, this.slab, 0, toWrite - first);
+        }
+        this.wpos = (this.wpos + toWrite) & this.mask;
+        this.count = this.count + toWrite;
+        return toWrite;
     }
 
     public int Write(byte[] src) {
         if (src == null || src.Length == 0) { return 0; }
-        return this.Write((nint)src, src.Length);
+        return this.Write(src, 0, src.Length);
     }
 
     public int Write(StringView view) {
@@ -117,8 +128,19 @@ public class IoPipe : IDisposable {
     }
 
     public int Write(string text) {
-        if (text == null || text.Length == 0) { return 0; }
-        return this.Write((nint)text, text.Length);
+        if (this.disposed || text == null || text.Length == 0) { return 0; }
+        int free = this.capacity - this.count;
+        int toWrite = text.Length < free ? text.Length : free;
+        if (toWrite <= 0) { return 0; }
+        int first = this.capacity - this.wpos;
+        if (first > toWrite) { first = toWrite; }
+        Buffer.CopyString(text, 0, this.slab, this.wpos, first);
+        if (toWrite > first) {
+            Buffer.CopyString(text, first, this.slab, 0, toWrite - first);
+        }
+        this.wpos = (this.wpos + toWrite) & this.mask;
+        this.count = this.count + toWrite;
+        return toWrite;
     }
 
     // 读端当前连续可读字节数（到环形尾部为止）。
@@ -218,13 +240,23 @@ public class IoPipe : IDisposable {
     }
 
     public int Peek(byte[] dst, int offset, int len) {
-        if (dst == null || offset < 0 || len <= 0 || offset > dst.Length - len) { return 0; }
-        return this.Peek(0, (nint)dst + (nint)offset, len);
+        return this.Peek(0, dst, offset, len);
     }
 
     public int Peek(int logicalOffset, byte[] dst, int dstOffset, int len) {
-        if (dst == null || dstOffset < 0 || len <= 0 || dstOffset > dst.Length - len) { return 0; }
-        return this.Peek(logicalOffset, (nint)dst + (nint)dstOffset, len);
+        if (this.disposed || dst == null || dstOffset < 0 || logicalOffset < 0 || len <= 0 || logicalOffset >= this.count || dstOffset > dst.Length - len) {
+            return 0;
+        }
+        int avail = this.count - logicalOffset;
+        int toCopy = len < avail ? len : avail;
+        int phys = (this.rpos + logicalOffset) & this.mask;
+        int first = this.capacity - phys;
+        if (first > toCopy) { first = toCopy; }
+        Buffer.BlockCopy(this.slab, phys, dst, dstOffset, first);
+        if (toCopy > first) {
+            Buffer.BlockCopy(this.slab, 0, dst, dstOffset + first, toCopy - first);
+        }
+        return toCopy;
     }
 
     public string PeekString(int logicalOffset, int len) {
@@ -235,12 +267,12 @@ public class IoPipe : IDisposable {
         int n = len < avail ? len : avail;
         int phys = (this.rpos + logicalOffset) & this.mask;
         if (phys + n <= this.capacity) {
-            return NativeMemory.GetString(this.dataPtr, phys, n);
+            return Buffer.GetString(this.slab, phys, n);
         }
         byte[] tmp = SlabBufferPool.Rent(n);
         try {
-            int copied = this.Peek(logicalOffset, (nint)tmp, n);
-            return NativeMemory.GetString((nint)tmp, 0, copied);
+            int copied = this.Peek(logicalOffset, tmp, 0, n);
+            return Buffer.GetString(tmp, 0, copied);
         } finally {
             SlabBufferPool.Return(tmp);
         }
@@ -296,14 +328,14 @@ public class IoPipe : IDisposable {
         int phys = (this.rpos + start) & this.mask;
         int firstLen = this.capacity - phys;
         if (firstLen > rem) { firstLen = rem; }
-        int t = target & 255;
-        int hit = NativeMemory.Find(this.dataPtr, phys, t, firstLen);
+        byte t = (byte)(target & 255);
+        int hit = Buffer.IndexOf(this.slab, phys, firstLen, t);
         if (hit >= 0) {
             return start + (hit - phys);
         }
         int secondLen = rem - firstLen;
         if (secondLen > 0) {
-            int hit2 = NativeMemory.Find(this.dataPtr, 0, t, secondLen);
+            int hit2 = Buffer.IndexOf(this.slab, 0, secondLen, t);
             if (hit2 >= 0) {
                 return start + firstLen + hit2;
             }
@@ -361,7 +393,7 @@ public class IoPipe : IDisposable {
         }
         if (this.rpos == 0) { return; }
         if (this.rpos + this.count <= this.capacity) {
-            NativeMemory.Copy(this.dataPtr, this.dataPtr + (nint)this.rpos, this.count);
+            Buffer.BlockCopy(this.slab, this.rpos, this.slab, 0, this.count);
             this.rpos = 0;
             this.wpos = this.count & this.mask;
             return;
@@ -369,10 +401,10 @@ public class IoPipe : IDisposable {
         byte[] nextSlab = SlabBufferPool.Rent(this.capacity);
         nint nextPtr = (nint)nextSlab;
         int first = this.capacity - this.rpos;
-        NativeMemory.Copy(nextPtr, this.dataPtr + (nint)this.rpos, first);
+        Buffer.BlockCopy(this.slab, this.rpos, nextSlab, 0, first);
         int second = this.count - first;
         if (second > 0) {
-            NativeMemory.Copy(nextPtr + (nint)first, this.dataPtr, second);
+            Buffer.BlockCopy(this.slab, 0, nextSlab, first, second);
         }
         byte[] oldSlab = this.slab;
         this.slab = nextSlab;
