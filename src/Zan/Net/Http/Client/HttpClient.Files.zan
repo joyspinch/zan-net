@@ -623,7 +623,7 @@ public partial class HttpClient {
 
         // 头部是 ASCII，逐字节读到 CRLFCRLF 为止——这样正文的第一个
         // 字节仍留在连接里，不会和头部一起被读进字符串。
-        string headChunk = HttpClient.NewBuffer(4097);
+        byte[] headChunk = new byte[4096];
         StringBuilder head = new StringBuilder();
         int seen = 0;
         int hlen = 0;
@@ -637,8 +637,8 @@ public partial class HttpClient {
             int remHead = 262144 - hlen;
             if (remHead < want) { want = remHead; }
             int got;
-            if (this.useTls) { got = await stream.RecvIntoAsync(headChunk, want); }
-            else { got = await Socket.RecvIntoAsync(conn.Sock(), headChunk, want); }
+            if (this.useTls) { got = await stream.RecvBytesAsync(headChunk, 0, want); }
+            else { got = await Socket.RecvBytesAsync(conn.Sock(), headChunk, want); }
             lastHeadGot = got;
             if (got <= 0) { closed = true; }
             else {
@@ -656,7 +656,7 @@ public partial class HttpClient {
                         break;
                     }
                 }
-                head.Append(headChunk.Substring(0, headPart));
+                head.Append(Buffer.GetString(headChunk, 0, headPart));
                 hlen = hlen + headPart;
                 HttpDeadline.Touch(watch, this.IdleBudget());
             }
@@ -803,7 +803,7 @@ public partial class HttpClient {
             return 0 - 1;
         }
 
-        string buf = HttpClient.NewBuffer(65537);
+        byte[] buf = new byte[65536];
         bool finished = false;
         bool cancelled = false;
         int lastBodyN = 0;
@@ -811,12 +811,12 @@ public partial class HttpClient {
         long lastReportMs = 0;
         while (!finished) {
             int n;
-            if (extraLen > 0) {
-                NativeMemory.Copy((nint)buf, (nint)headChunk + (nint)extraStart, extraLen);
+            bool fromExtra = extraLen > 0;
+            if (fromExtra) {
                 n = extraLen;
                 extraLen = 0;
-            } else if (this.useTls) { n = await stream.RecvIntoAsync(buf, 65536); }
-            else { n = await Socket.RecvIntoAsync(conn.Sock(), buf, 65536); }
+            } else if (this.useTls) { n = await stream.RecvBytesAsync(buf, 0, 65536); }
+            else { n = await Socket.RecvBytesAsync(conn.Sock(), buf, 65536); }
             lastBodyN = n;
             if (n <= 0) { finished = true; }
             else {
@@ -827,7 +827,9 @@ public partial class HttpClient {
                     channel.Dispose();
                     return 0 - 1;
                 }
-                long w = (long)outFs.WriteFrom((nint)buf, n);
+                long w = fromExtra
+                    ? (long)outFs.WriteFrom((nint)headChunk + (nint)extraStart, n)
+                    : (long)outFs.WriteFrom((nint)buf, n);
                 if (w < n) { finished = true; }
                 written = written + w;
                 // 进度以时间为主、字节为辅：每 200ms（或每 1 MB）刷一次，
