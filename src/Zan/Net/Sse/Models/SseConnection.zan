@@ -62,10 +62,10 @@ public class SseConnection : IDisposable {
         byte[] frame = new byte[total + 1];
         int off = 0;
         string header = sb.ToString();
-        NativeMemory.PutString((nint)frame, off, header, header.Length);
+        Buffer.CopyString(header, frame, off);
         off = off + header.Length;
         if (dataLen > 0 && data != null) {
-            NativeMemory.Copy((nint)frame + (nint)off, (nint)data + (nint)dataOffset, dataLen);
+            Buffer.BlockCopy(data, dataOffset, frame, off, dataLen);
             off = off + dataLen;
         }
         frame[off] = 10;

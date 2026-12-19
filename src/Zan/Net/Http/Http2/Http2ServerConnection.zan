@@ -100,7 +100,7 @@ public class Http2ServerConnection : IDisposable {
         while (framer.pend.Length() < count) {
             if (!framer.TryFillSync(limit)) { return false; }
         }
-        NativeMemory.Copy((nint)buffer, framer.pend.data, count);
+        Buffer.CopyView(new StringView(framer.pend.data, count), buffer, 0);
         framer.Consume(count);
         return true;
     }
@@ -114,7 +114,7 @@ public class Http2ServerConnection : IDisposable {
             int n = await framer.FillTo(limit);
             if (n <= 0) { return -1; }
         }
-        if (count > 0) { NativeMemory.Copy((nint)buffer, framer.pend.data, count); }
+        if (count > 0) { Buffer.CopyView(new StringView(framer.pend.data, count), buffer, 0); }
         framer.Consume(count);
         return count;
     }
@@ -151,7 +151,7 @@ public class Http2ServerConnection : IDisposable {
                     }
                     if (this.framer.pend.length < 9) { break; }
                 }
-                NativeMemory.Copy((nint)hdr, this.framer.pend.data + (nint)pendPos, 9);
+                Buffer.CopyView(new StringView(this.framer.pend.data + (nint)pendPos, 9), hdr, 0);
                 if (watch != null) {
                     HttpDeadline.Touch(watch, this.timeoutMs);
                 } else if (this.timeoutMs > 0) {
@@ -187,7 +187,7 @@ public class Http2ServerConnection : IDisposable {
                     if (this.framer.pend.length < needBytes) { break; }
                 }
                 if (frame.length > 0) {
-                    NativeMemory.Copy((nint)payload, this.framer.pend.data + (nint)(pendPos + 9), frame.length);
+                    Buffer.CopyView(new StringView(this.framer.pend.data + (nint)(pendPos + 9), frame.length), payload, 0);
                 }
                 pendPos = pendPos + needBytes;
                 this.batching = true;
@@ -809,7 +809,7 @@ public class Http2ServerConnection : IDisposable {
     }
     private void PutFramePtr(byte[] dst, int at, int type, int flags, int id, nint dataPtr, int count) {
         Http2Frame.WriteHeader(dst, at, count, type, flags, id);
-        if (count > 0 && dataPtr != (nint)0) { NativeMemory.Copy((nint)dst + at + 9, dataPtr, count); }
+        if (count > 0 && dataPtr != (nint)0) { Buffer.CopyView(new StringView(dataPtr, count), dst, at + 9); }
     }
     private void PutFrame(byte[] dst, int at, int type, int flags, int id, byte[] data, int offset, int count) {
         this.PutFramePtr(dst, at, type, flags, id, data != null ? (nint)data + (nint)offset : (nint)0, count);
@@ -837,7 +837,7 @@ public class Http2ServerConnection : IDisposable {
         }
         while (offset < len) {
             byte[] part = packet;
-            if (offset > 0) { part = new byte[len - offset]; NativeMemory.Copy((nint)part, (nint)packet + offset, part.Length); }
+            if (offset > 0) { part = new byte[len - offset]; Buffer.BlockCopy(packet, offset, part, 0, part.Length); }
             int sent = await this.sendFn(part, len - offset);
             if (sent <= 0 || sent > len - offset) { this.connected = false; throw new IOException("HTTP2 send failed"); }
             offset = offset + sent;
@@ -862,7 +862,7 @@ public class Http2ServerConnection : IDisposable {
         }
         while (offset < len) {
             byte[] part = packet;
-            if (offset > 0) { part = new byte[len - offset]; NativeMemory.Copy((nint)part, (nint)packet + offset, part.Length); }
+            if (offset > 0) { part = new byte[len - offset]; Buffer.BlockCopy(packet, offset, part, 0, part.Length); }
             int sent = await this.sendFn(part, len - offset);
             if (sent <= 0 || sent > len - offset) { this.connected = false; throw new IOException("HTTP2 send failed"); }
             offset = offset + sent;

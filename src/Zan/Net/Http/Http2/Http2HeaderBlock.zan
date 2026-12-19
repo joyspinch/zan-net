@@ -24,7 +24,7 @@ public class Http2HeaderBlock {
         if (buf == null) { return null; }
         if (off == 0 && len == buf.Length) { return buf; }
         byte[] copy = new byte[len];
-        if (len > 0) { NativeMemory.Copy((nint)copy, (nint)buf + off, len); }
+        if (len > 0) { Buffer.BlockCopy(buf, off, copy, 0, len); }
         return copy;
     }
 
@@ -95,10 +95,10 @@ public class Http2HeaderBlock {
             if (newCapL > (long)this.limit) { newCapL = (long)this.limit; }
             int newCap = (int)newCapL;
             byte[] grown = new byte[newCap];
-            if (this.count > 0 && this.bytes != null) { NativeMemory.Copy((nint)grown, (nint)this.bytes, this.count); }
+            if (this.count > 0 && this.bytes != null) { Buffer.BlockCopy(this.bytes, 0, grown, 0, this.count); }
             this.bytes = grown;
         }
-        if (size > 0) { NativeMemory.Copy((nint)this.bytes + this.count, (nint)payload + start, size); }
+        if (size > 0) { Buffer.BlockCopy(payload, start, this.bytes, this.count, size); }
         this.count = need;
         if ((frame.flags & Http2Flags.END_HEADERS) == 0) { return null; }
         byte[] result = this.bytes;

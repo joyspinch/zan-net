@@ -273,8 +273,6 @@ public class TlsCipherState {
         int totalRecLen = 5 + payloadLen;
         if (outOffset + totalRecLen > outBuf.Length) { return -1; }
 
-        nint outPtr = (nint)outBuf + (nint)outOffset;
-
         // 1. 外部记录头 (5 字节)
         outBuf[outOffset + 0] = (byte)(contentType & 255);
         outBuf[outOffset + 1] = 3;
@@ -284,34 +282,35 @@ public class TlsCipherState {
 
         // 2. 8 字节 explicitNonce
         TlsRecord.WriteSeq64(this.seqBuf, 0, this.seq);
-        NativeMemory.Copy(outPtr + 5, this.seqBuf, 8);
+        Buffer.BlockCopy(this.seqBuf, 0, outBuf, outOffset + 5, 8);
 
         // 3. 12 字节 Nonce: nonceBuf[0..3] 已在构造时预装 iv[0..3]，只更新 explicit_nonce [4..11]
-        NativeMemory.Copy((nint)this.nonceBuf + 4, this.seqBuf, 8);
+        Buffer.BlockCopy(this.seqBuf, 0, this.nonceBuf, 4, 8);
 
         // 4. 13 字节 AAD (aadBuf[9..10] 已预装 0x0303)
-        NativeMemory.Copy(this.aadBuf, this.seqBuf, 8);
+        Buffer.BlockCopy(this.seqBuf, 0, this.aadBuf, 0, 8);
         this.aadBuf[8] = (byte)(contentType & 255);
         this.aadBuf[11] = (byte)((len >> 8) & 255);
         this.aadBuf[12] = (byte)(len & 255);
 
-        nint ctPtr = outPtr + 13;
-        nint tagPtr = ctPtr + (nint)len;
+        int ctOff = outOffset + 13;
+        int tagOff = ctOff + len;
+        StringView dataView = new StringView(dataPtr, len);
 
         long hwRes = -1;
         if (this.hasCtx) {
-            hwRes = NativeMemory.AesGcmEncryptCtx(this.gcmCtx, this.nonceBuf, this.aadBuf, 13, dataPtr, (long)len, ctPtr, tagPtr);
+            hwRes = Buffer.AesGcmEncryptCtxHardware(this.gcmCtx, this.nonceBuf, this.aadBuf, 0, 13, dataView, outBuf, ctOff, outBuf, tagOff);
         } else {
-            hwRes = NativeMemory.AesGcmEncrypt(this.key, 128, this.nonceBuf, this.aadBuf, 13, dataPtr, (long)len, ctPtr, tagPtr);
+            hwRes = Buffer.AesGcmEncryptHardware(this.key, 128, this.nonceBuf, this.aadBuf, 0, 13, dataView, outBuf, ctOff, outBuf, tagOff);
         }
         if (hwRes < 0) {
             byte[] pt = new byte[len];
-            if (len > 0 && dataPtr != 0) { NativeMemory.Copy(pt, dataPtr, len); }
+            if (len > 0 && dataPtr != 0) { Buffer.CopyView(dataView, pt, 0); }
             byte[] tag = new byte[16];
             byte[] ct = AesGcm.Encrypt(this.key, 16, this.nonceBuf, this.aadBuf, 13, pt, len, tag);
             if (ct == null) { return -1; }
-            NativeMemory.Copy(ctPtr, ct, len);
-            NativeMemory.Copy(tagPtr, tag, 16);
+            if (len > 0) { Buffer.BlockCopy(ct, 0, outBuf, ctOff, len); }
+            Buffer.BlockCopy(tag, 0, outBuf, tagOff, 16);
         }
 
         this.seq = this.seq + 1;
@@ -469,8 +468,6 @@ public class TlsCipherState {
         int totalRecLen = 5 + payloadLen;
         if (outOffset + totalRecLen > outBuf.Length) { return -1; }
 
-        nint outPtr = (nint)outBuf + (nint)outOffset;
-
         // 1. 外部记录头 (5 字节)
         outBuf[outOffset + 0] = (byte)TlsRecord.ContentTypeApplicationData;  // 23
         outBuf[outOffset + 1] = 3;
@@ -478,33 +475,35 @@ public class TlsCipherState {
         outBuf[outOffset + 3] = (byte)((payloadLen >> 8) & 255);
         outBuf[outOffset + 4] = (byte)(payloadLen & 255);
 
-        // 2. 将明文拷贝到内部明文位置 (outPtr + 5)，末尾追加 contentType
-        nint ptPtr = outPtr + 5;
+        // 2. 将明文拷贝到内部明文位置 (outOffset + 5)，末尾追加 contentType
+        int ptOff = outOffset + 5;
         if (len > 0 && dataPtr != 0) {
-            NativeMemory.Copy(ptPtr, dataPtr, len);
+            Buffer.CopyView(new StringView(dataPtr, len), outBuf, ptOff);
         }
-        outBuf[outOffset + 5 + len] = (byte)(contentType & 255);
+        outBuf[ptOff + len] = (byte)(contentType & 255);
 
         // 3. 构造 12 字节 Nonce (nonceBuf[0..3] 已预装 iv[0..3]，直接内联异或写入 [4..11])
         this.WriteTls13Nonce();
 
         // 4. AAD 即 5 字节外部记录头
-        nint tagPtr = ptPtr + (nint)innerLen;
+        int tagOff = ptOff + innerLen;
 
         long hwRes = -1;
         if (this.hasCtx) {
-            hwRes = NativeMemory.AesGcmEncryptCtx(this.gcmCtx, this.nonceBuf, outPtr, 5, ptPtr, (long)innerLen, ptPtr, tagPtr);
+            hwRes = Buffer.AesGcmEncryptCtxHardware(this.gcmCtx, this.nonceBuf, outBuf, outOffset, 5, outBuf, ptOff, innerLen, outBuf, ptOff, outBuf, tagOff);
         } else {
-            hwRes = NativeMemory.AesGcmEncrypt(this.key, 128, this.nonceBuf, outPtr, 5, ptPtr, (long)innerLen, ptPtr, tagPtr);
+            hwRes = Buffer.AesGcmEncryptHardware(this.key, 128, this.nonceBuf, outBuf, outOffset, 5, outBuf, ptOff, innerLen, outBuf, ptOff, outBuf, tagOff);
         }
         if (hwRes < 0) {
             byte[] pt = new byte[innerLen];
-            NativeMemory.Copy(pt, ptPtr, innerLen);
+            Buffer.BlockCopy(outBuf, ptOff, pt, 0, innerLen);
+            byte[] aad = new byte[5];
+            Buffer.BlockCopy(outBuf, outOffset, aad, 0, 5);
             byte[] tag = new byte[16];
-            byte[] ct = AesGcm.Encrypt(this.key, 16, this.nonceBuf, outBuf, 5, pt, innerLen, tag);
+            byte[] ct = AesGcm.Encrypt(this.key, 16, this.nonceBuf, aad, 5, pt, innerLen, tag);
             if (ct == null) { return -1; }
-            NativeMemory.Copy(ptPtr, ct, innerLen);
-            NativeMemory.Copy(tagPtr, tag, 16);
+            Buffer.BlockCopy(ct, 0, outBuf, ptOff, innerLen);
+            Buffer.BlockCopy(tag, 0, outBuf, tagOff, 16);
         }
 
         this.seq = this.seq + 1;

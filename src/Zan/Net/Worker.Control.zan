@@ -53,12 +53,10 @@ public partial class Worker {
     private static void RecordControlPort() {
         File.WriteAllText(CtlPortFile(), Convert.ToString(ControlPort())
             + " " + CtlToken());
-        #if !WINDOWS
         // POSIX 上 temp 里的新文件默认 0644，任何本机用户可读走令牌、
         // 进而伪造 PONG 冒充本实例 master。收紧到 0600（仅属主可读写）。
-        // Windows 无需处理：%TEMP% 在用户 profile 下，ACL 天然仅本用户。
-        chmod(CtlPortFile(), 384);
-        #endif
+        // Windows 上由目录 ACL 保障，File.SetPermissions 直接返回 true。
+        bool _p = File.SetPermissions(CtlPortFile(), 384);
     }
 
     // 停机时删除控制端口记录文件。

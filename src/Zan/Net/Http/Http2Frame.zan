@@ -97,7 +97,7 @@ public class Http2Frame {
     public static byte[] BuildRstStream(int streamId, int errorCode) {
         byte[] pkt = new byte[13];
         byte[] hdr = EncodeHeader(4, Http2FrameType.RST_STREAM, 0, streamId);
-        NativeMemory.Copy((nint)pkt, (nint)hdr, 9);
+        Buffer.BlockCopy(hdr, 0, pkt, 0, 9);
         pkt[9] = (byte)((errorCode >> 24) & 255);
         pkt[10] = (byte)((errorCode >> 16) & 255);
         pkt[11] = (byte)((errorCode >> 8) & 255);
@@ -109,7 +109,7 @@ public class Http2Frame {
     public static byte[] BuildGoAway(int lastStreamId, int errorCode) {
         byte[] pkt = new byte[17];
         byte[] hdr = EncodeHeader(8, Http2FrameType.GOAWAY, 0, 0);
-        NativeMemory.Copy((nint)pkt, (nint)hdr, 9);
+        Buffer.BlockCopy(hdr, 0, pkt, 0, 9);
         pkt[9] = (byte)((lastStreamId >> 24) & 127);
         pkt[10] = (byte)((lastStreamId >> 16) & 255);
         pkt[11] = (byte)((lastStreamId >> 8) & 255);
@@ -128,7 +128,7 @@ public class Http2Frame {
         }
         byte[] pkt = new byte[13];
         byte[] hdr = EncodeHeader(4, Http2FrameType.WINDOW_UPDATE, 0, streamId);
-        NativeMemory.Copy((nint)pkt, (nint)hdr, 9);
+        Buffer.BlockCopy(hdr, 0, pkt, 0, 9);
         pkt[9] = (byte)((windowSizeIncrement >> 24) & 127);
         pkt[10] = (byte)((windowSizeIncrement >> 16) & 255);
         pkt[11] = (byte)((windowSizeIncrement >> 8) & 255);
@@ -141,9 +141,9 @@ public class Http2Frame {
         byte[] pkt = new byte[17];
         int flags = ack ? Http2Flags.ACK : 0;
         byte[] hdr = EncodeHeader(8, Http2FrameType.PING, flags, 0);
-        NativeMemory.Copy((nint)pkt, (nint)hdr, 9);
+        Buffer.BlockCopy(hdr, 0, pkt, 0, 9);
         if (opaqueData8 != null && opaqueData8.Length >= 8) {
-            NativeMemory.Copy((nint)pkt + 9, (nint)opaqueData8, 8);
+            Buffer.BlockCopy(opaqueData8, 0, pkt, 9, 8);
         }
         return pkt;
     }

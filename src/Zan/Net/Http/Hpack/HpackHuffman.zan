@@ -87,9 +87,11 @@ public class HpackHuffman {
         int[] tLeft = new int[maxNodes];
         int[] tRight = new int[maxNodes];
         int[] tSym = new int[maxNodes];
-        NativeMemory.Fill((nint)tLeft, 255, maxNodes * 4);
-        NativeMemory.Fill((nint)tRight, 255, maxNodes * 4);
-        NativeMemory.Fill((nint)tSym, 255, maxNodes * 4);
+        for (int i = 0; i < maxNodes; i = i + 1) {
+            tLeft[i] = -1;
+            tRight[i] = -1;
+            tSym[i] = -1;
+        }
         int nodeCount = 1;
         for (int sym = 0; sym < 257; sym = sym + 1) {
             int c = cArr[sym];
@@ -111,7 +113,7 @@ public class HpackHuffman {
         // 2. 仅给内部节点分配紧凑 DFA 状态号（256 个状态，根=0）
         int[] nodeToState = new int[nodeCount];
         int[] stateToNode = new int[nodeCount];
-        NativeMemory.Fill((nint)nodeToState, 255, nodeCount * 4);
+        for (int i = 0; i < nodeCount; i = i + 1) { nodeToState[i] = -1; }
         int stateCount = 0;
         for (int u = 0; u < nodeCount; u = u + 1) {
             if (tSym[u] < 0) {

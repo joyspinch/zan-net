@@ -31,9 +31,9 @@ public class SseText {
         int last = n - m;
         int p = from;
         while (p <= last) {
-            int hit = NativeMemory.Find(sv.ptr, p, c0, n - p);
+            int hit = Buffer.IndexOf(s, p, n - p, (byte)c0);
             if (hit < 0 || hit > last) { return -1; }
-            if (NativeMemory.SequenceEqual(sv.ptr + (nint)hit, nv.ptr, m)) { return hit; }
+            if (Buffer.SequenceEqual(s, hit, needle, 0, m)) { return hit; }
             p = hit + 1;
         }
         return -1;

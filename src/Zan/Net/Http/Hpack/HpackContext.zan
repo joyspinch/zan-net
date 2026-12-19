@@ -395,7 +395,7 @@ public class HpackContext {
             if (c > 2147483591L) { c = 2147483591L; break; }
         }
         byte[] grown = new byte[(int)c];
-        if (pos > 0) { NativeMemory.Copy((nint)grown, (nint)buf, pos); }
+        if (pos > 0) { Buffer.BlockCopy(buf, 0, grown, 0, pos); }
         return grown;
     }
 
@@ -439,7 +439,7 @@ public class HpackContext {
         buf = HpackContext.WriteIntBuf(buf, ref pos, 0, 7, slen);
         if (slen > 0) {
             buf = HpackContext.EnsureBufRoom(buf, pos, slen);
-            NativeMemory.PutString((nint)buf, pos, s, slen);
+            Buffer.CopyString(s, 0, buf, pos, slen);
             pos = pos + slen;
         }
         return buf;
@@ -456,7 +456,7 @@ public class HpackContext {
         int count = HpackContext.ReadIntRef(buf, ref p, 7, end);
         if (count > end - p || count > budget || budget < 0) { throw new IOException("HPACK string limit"); }
         if (!huffman) {
-            if (count > 0 && NativeMemory.Find((nint)buf, p, 0, count) >= 0) {
+            if (count > 0 && Buffer.IndexOf(buf, p, count, 0) >= 0) {
                 throw new IOException("NUL byte in HPACK string");
             }
         }
@@ -464,7 +464,7 @@ public class HpackContext {
             ? HpackHuffman.DecodeWithScratch(buf, p, count, ref scratch)
             : buf.ToStr(p, count);
         if (value == null || value.Length > budget) { throw new IOException("Invalid HPACK string"); }
-        if (huffman && value.Length > 0 && NativeMemory.Find((nint)value, 0, 0, value.Length) >= 0) {
+        if (huffman && value.Length > 0 && Buffer.IndexOf(value, 0, value.Length, 0) >= 0) {
             throw new IOException("NUL byte in decoded HPACK string");
         }
         p = p + count;
@@ -568,7 +568,7 @@ public class HpackContext {
         byte[] buf = this.EncodeHeadersInto(headers, useHuffman, null, out len);
         if (len == buf.Length) { return buf; }
         byte[] res = new byte[len];
-        if (len > 0) { NativeMemory.Copy((nint)res, (nint)buf, len); }
+        if (len > 0) { Buffer.BlockCopy(buf, 0, res, 0, len); }
         return res;
     }
 
