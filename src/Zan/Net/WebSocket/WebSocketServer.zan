@@ -223,6 +223,8 @@ public class WebSocketServer : IDisposable {
 
             // 3. 进入 RFC 6455 帧解码循环
             await this.ServeLoopAsync(conn, reader);
+        } catch (Exception ex) {
+            this.failures.Record("connection", ex);
         } finally {
             HttpDeadline.Disarm(watch);
             if (conn != null) {

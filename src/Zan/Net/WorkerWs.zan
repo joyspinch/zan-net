@@ -316,6 +316,8 @@ public class WorkerWs {
                 catch { w.NoteCallbackFailure("onConnect"); return; }
             }
             await WorkerWs.ServeMessages(w, client, conn, reader, writer);
+        } catch (Exception failure) {
+            w.NoteCallbackFailure("connection", failure);
         } finally {
             HttpDeadline.Disarm(watch);
             if (attached) {

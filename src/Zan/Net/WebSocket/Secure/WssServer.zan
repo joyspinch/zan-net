@@ -395,6 +395,8 @@ public class WssServer : IDisposable {
                     if (sent < 0) { conn.connected = false; }
                 }
             }
+        } catch (Exception ex) {
+            this.failures.Record("connection", ex);
         } finally {
             HttpDeadline.Disarm(watch);
             if (conn != null) {
