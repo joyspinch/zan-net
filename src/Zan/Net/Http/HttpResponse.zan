@@ -81,9 +81,8 @@ public class HttpResponse : IDisposable {
 
     public static bool HasCrlf(string s) {
         if (s == null || s.Length == 0) { return false; }
-        nint sp = (nint)s;
-        return NativeMemory.IndexOfAny(sp, s.Length, 13, 10) >= 0
-            || NativeMemory.Find(sp, 0, 0, s.Length) >= 0;
+        return Buffer.IndexOfAny(s, 0, s.Length, (byte)13, (byte)10) >= 0
+            || Buffer.IndexOf(s, 0, s.Length, (byte)0) >= 0;
     }
 
     internal static bool HeaderFramingSafe(bool isName, string s) {
@@ -205,8 +204,8 @@ public class HttpResponse : IDisposable {
         resp.statusText = "Unauthorized";
         resp.body = "<h1>401 Unauthorized</h1>";
         if (realm != null && realm.Length > 0 && HttpResponse.HeaderFramingSafe(false, realm)
-            && NativeMemory.Find((nint)realm, 0, 34, realm.Length) < 0
-            && NativeMemory.Find((nint)realm, 0, 92, realm.Length) < 0) {
+            && Buffer.IndexOf(realm, 0, realm.Length, (byte)34) < 0
+            && Buffer.IndexOf(realm, 0, realm.Length, (byte)92) < 0) {
             resp.headers.Add("WWW-Authenticate: Basic realm=\"" + realm + "\"");
         }
         return resp;
@@ -264,18 +263,16 @@ public class HttpResponse : IDisposable {
         }
         // 单缓冲直出 "<h1>500 Internal Server Error</h1><p>" + escaped + "</p>"
         byte[] buf = new byte[37 + len + extra + 4];
-        nint dst = (nint)buf;
-        NativeMemory.Copy(dst, (nint)"<h1>500 Internal Server Error</h1><p>", 37);
+        Buffer.CopyString("<h1>500 Internal Server Error</h1><p>", 0, buf, 0, 37);
         int pos = 37;
         if (extra == 0) {
-            if (len > 0) { NativeMemory.Copy(dst + (nint)pos, (nint)m, len); pos = pos + len; }
+            if (len > 0) { Buffer.CopyString(m, 0, buf, pos, len); pos = pos + len; }
         } else {
-            nint src = (nint)m;
             int last = 0;
             for (int i = 0; i < len; i = i + 1) {
                 int c = m[i] & 255;
                 if (c == 38 || c == 60 || c == 62 || c == 34 || c == 39) {
-                    if (i > last) { NativeMemory.Copy(dst + (nint)pos, src + (nint)last, i - last); pos = pos + (i - last); }
+                    if (i > last) { Buffer.CopyString(m, last, buf, pos, i - last); pos = pos + (i - last); }
                     if (c == 38) { buf[pos] = 38; buf[pos+1] = 97; buf[pos+2] = 109; buf[pos+3] = 112; buf[pos+4] = 59; pos = pos + 5; }
                     else if (c == 60) { buf[pos] = 38; buf[pos+1] = 108; buf[pos+2] = 116; buf[pos+3] = 59; pos = pos + 4; }
                     else if (c == 62) { buf[pos] = 38; buf[pos+1] = 103; buf[pos+2] = 116; buf[pos+3] = 59; pos = pos + 4; }
@@ -284,10 +281,10 @@ public class HttpResponse : IDisposable {
                     last = i + 1;
                 }
             }
-            if (len > last) { NativeMemory.Copy(dst + (nint)pos, src + (nint)last, len - last); pos = pos + (len - last); }
+            if (len > last) { Buffer.CopyString(m, last, buf, pos, len - last); pos = pos + (len - last); }
         }
         buf[pos] = 60; buf[pos+1] = 47; buf[pos+2] = 112; buf[pos+3] = 62; pos = pos + 4;
-        resp.body = NativeMemory.GetString(dst, 0, pos);
+        resp.body = Buffer.GetString(buf, 0, pos);
         return resp;
     }
 
@@ -303,15 +300,13 @@ public class HttpResponse : IDisposable {
         }
         if (extra == 0) { return text; }
         byte[] buf = new byte[len + extra];
-        nint dst = (nint)buf;
-        nint src = (nint)text;
         int pos = 0;
         int last = 0;
         for (int i = 0; i < len; i = i + 1) {
             int c = text[i] & 255;
             if (c == 38 || c == 60 || c == 62 || c == 34 || c == 39) {
                 int run = i - last;
-                if (run > 0) { NativeMemory.Copy(dst + (nint)pos, src + (nint)last, run); pos = pos + run; }
+                if (run > 0) { Buffer.CopyString(text, last, buf, pos, run); pos = pos + run; }
                 if (c == 38) { buf[pos] = 38; buf[pos+1] = 97; buf[pos+2] = 109; buf[pos+3] = 112; buf[pos+4] = 59; pos = pos + 5; }
                 else if (c == 60) { buf[pos] = 38; buf[pos+1] = 108; buf[pos+2] = 116; buf[pos+3] = 59; pos = pos + 4; }
                 else if (c == 62) { buf[pos] = 38; buf[pos+1] = 103; buf[pos+2] = 116; buf[pos+3] = 59; pos = pos + 4; }
@@ -320,8 +315,8 @@ public class HttpResponse : IDisposable {
                 last = i + 1;
             }
         }
-        if (len > last) { NativeMemory.Copy(dst + (nint)pos, src + (nint)last, len - last); pos = pos + (len - last); }
-        return NativeMemory.GetString(dst, 0, pos);
+        if (len > last) { Buffer.CopyString(text, last, buf, pos, len - last); pos = pos + (len - last); }
+        return Buffer.GetString(buf, 0, pos);
     }
 
     public static HttpResponse WithStatus(int code, string text, string body) {
@@ -372,38 +367,36 @@ public class HttpResponse : IDisposable {
                 && HttpResponse.EqualsAsciiIgnoreCaseRange(name, 0, 10, "connection")) { return this; }
         }
         byte[] buf = new byte[nl + 2 + vl];
-        nint dst = (nint)buf;
-        NativeMemory.Copy(dst, (nint)name, nl);
+        Buffer.CopyString(name, 0, buf, 0, nl);
         buf[nl] = 58;
         buf[nl + 1] = 32;
-        if (vl > 0) { NativeMemory.Copy(dst + (nint)(nl + 2), (nint)headerValue, vl); }
-        this.headers.Add(NativeMemory.GetString(dst, 0, nl + 2 + vl));
+        if (vl > 0) { Buffer.CopyString(headerValue, 0, buf, nl + 2, vl); }
+        this.headers.Add(Buffer.GetString(buf, 0, nl + 2 + vl));
         return this;
     }
 
     // 为响应添加 Set-Cookie 头 (RFC 6265)，单缓冲全内联直写。
     public HttpResponse SetCookie(string name, string val, string path, int maxAge, bool secure, bool httpOnly) {
         if (name == null || name.Length == 0 || val == null) { return this; }
-        if (!HttpResponse.HeaderFramingSafe(true, name) || NativeMemory.Find((nint)name, 0, 59, name.Length) >= 0) { return this; }
+        if (!HttpResponse.HeaderFramingSafe(true, name) || Buffer.IndexOf(name, 0, name.Length, (byte)59) >= 0) { return this; }
         if (!HttpResponse.HeaderFramingSafe(false, val)
-            || NativeMemory.Find((nint)val, 0, 59, val.Length) >= 0) { return this; }
+            || Buffer.IndexOf(val, 0, val.Length, (byte)59) >= 0) { return this; }
         bool hasPath = path != null && path.Length > 0 && HttpResponse.HeaderFramingSafe(false, path)
-            && NativeMemory.Find((nint)path, 0, 59, path.Length) < 0;
+            && Buffer.IndexOf(path, 0, path.Length, (byte)59) < 0;
         int total = 12 + name.Length + 1 + val.Length + (hasPath ? 7 + path.Length : 0)
             + (maxAge >= 0 ? 22 : 0) + (secure ? 8 : 0) + (httpOnly ? 10 : 0);
         byte[] buf = new byte[total];
-        nint dst = (nint)buf;
-        NativeMemory.Copy(dst, (nint)"Set-Cookie: ", 12);
+        Buffer.CopyString("Set-Cookie: ", 0, buf, 0, 12);
         int pos = 12;
-        NativeMemory.Copy(dst + (nint)pos, (nint)name, name.Length); pos = pos + name.Length;
+        Buffer.CopyString(name, 0, buf, pos, name.Length); pos = pos + name.Length;
         buf[pos] = 61; pos = pos + 1;
-        if (val.Length > 0) { NativeMemory.Copy(dst + (nint)pos, (nint)val, val.Length); pos = pos + val.Length; }
+        if (val.Length > 0) { Buffer.CopyString(val, 0, buf, pos, val.Length); pos = pos + val.Length; }
         if (hasPath) {
-            NativeMemory.Copy(dst + (nint)pos, (nint)"; Path=", 7); pos = pos + 7;
-            NativeMemory.Copy(dst + (nint)pos, (nint)path, path.Length); pos = pos + path.Length;
+            Buffer.CopyString("; Path=", 0, buf, pos, 7); pos = pos + 7;
+            Buffer.CopyString(path, 0, buf, pos, path.Length); pos = pos + path.Length;
         }
         if (maxAge >= 0) {
-            NativeMemory.Copy(dst + (nint)pos, (nint)"; Max-Age=", 10); pos = pos + 10;
+            Buffer.CopyString("; Max-Age=", 0, buf, pos, 10); pos = pos + 10;
             if (maxAge == 0) { buf[pos] = 48; pos = pos + 1; }
             else {
                 long x = (long)maxAge;
@@ -413,9 +406,9 @@ public class HttpResponse : IDisposable {
                 while (lo < hi) { byte t = buf[lo]; buf[lo] = buf[hi]; buf[hi] = t; lo = lo + 1; hi = hi - 1; }
             }
         }
-        if (secure) { NativeMemory.Copy(dst + (nint)pos, (nint)"; Secure", 8); pos = pos + 8; }
-        if (httpOnly) { NativeMemory.Copy(dst + (nint)pos, (nint)"; HttpOnly", 10); pos = pos + 10; }
-        this.headers.Add(NativeMemory.GetString(dst, 0, pos));
+        if (secure) { Buffer.CopyString("; Secure", 0, buf, pos, 8); pos = pos + 8; }
+        if (httpOnly) { Buffer.CopyString("; HttpOnly", 0, buf, pos, 10); pos = pos + 10; }
+        this.headers.Add(Buffer.GetString(buf, 0, pos));
         return this;
     }
 
@@ -454,7 +447,7 @@ public class HttpResponse : IDisposable {
         for (int i = 0; i < hc; i = i + 1) {
             string line = this.headers[i];
             int lineLen = line.Length;
-            int colon = NativeMemory.Find((nint)line, 0, 58, lineLen);
+            int colon = Buffer.IndexOf(line, 0, lineLen, (byte)58);
             if (colon <= 0) { continue; }
             int l = 0;
             int r = colon;
@@ -578,13 +571,12 @@ public class HttpResponse : IDisposable {
 
         int total = 128 + st.Length + ct.Length + hdrBytes + bodyCopyLen;
         byte[] buf = new byte[total];
-        nint dst = (nint)buf;
         int pos = 0;
 
         if (code == 200 && st == "OK") {
-            NativeMemory.Copy(dst, (nint)"HTTP/1.1 200 OK\r\n", 17); pos = 17;
+            Buffer.CopyString("HTTP/1.1 200 OK\r\n", 0, buf, 0, 17); pos = 17;
         } else {
-            NativeMemory.Copy(dst, (nint)"HTTP/1.1 ", 9); pos = 9;
+            Buffer.CopyString("HTTP/1.1 ", 0, buf, 0, 9); pos = 9;
             if (code == 0) { buf[pos] = 48; pos = pos + 1; }
             else {
                 long x = (long)code;
@@ -595,18 +587,18 @@ public class HttpResponse : IDisposable {
                 while (lo < hi) { byte t = buf[lo]; buf[lo] = buf[hi]; buf[hi] = t; lo = lo + 1; hi = hi - 1; }
             }
             buf[pos] = 32; pos = pos + 1;
-            if (st.Length > 0) { NativeMemory.Copy(dst + (nint)pos, (nint)st, st.Length); pos = pos + st.Length; }
+            if (st.Length > 0) { Buffer.CopyString(st, 0, buf, pos, st.Length); pos = pos + st.Length; }
             buf[pos] = 13; buf[pos + 1] = 10; pos = pos + 2;
         }
 
-        NativeMemory.Copy(dst + (nint)pos, (nint)"Content-Type: ", 14); pos = pos + 14;
-        if (ct.Length > 0) { NativeMemory.Copy(dst + (nint)pos, (nint)ct, ct.Length); pos = pos + ct.Length; }
+        Buffer.CopyString("Content-Type: ", 0, buf, pos, 14); pos = pos + 14;
+        if (ct.Length > 0) { Buffer.CopyString(ct, 0, buf, pos, ct.Length); pos = pos + ct.Length; }
         buf[pos] = 13; buf[pos + 1] = 10; pos = pos + 2;
 
         if (this.framingChunked && !forbidsCl) {
-            NativeMemory.Copy(dst + (nint)pos, (nint)"Transfer-Encoding: chunked\r\n", 28); pos = pos + 28;
+            Buffer.CopyString("Transfer-Encoding: chunked\r\n", 0, buf, pos, 28); pos = pos + 28;
         } else if (!forbidsCl) {
-            NativeMemory.Copy(dst + (nint)pos, (nint)"Content-Length: ", 16); pos = pos + 16;
+            Buffer.CopyString("Content-Length: ", 0, buf, pos, 16); pos = pos + 16;
             if (blen == 0) { buf[pos] = 48; pos = pos + 1; }
             else {
                 long x = (long)blen;
@@ -619,26 +611,26 @@ public class HttpResponse : IDisposable {
         }
 
         if (this.keepAlive) {
-            NativeMemory.Copy(dst + (nint)pos, (nint)"Connection: keep-alive\r\nServer: Zan/1.0\r\n", 41);
+            Buffer.CopyString("Connection: keep-alive\r\nServer: Zan/1.0\r\n", 0, buf, pos, 41);
             pos = pos + 41;
         } else {
-            NativeMemory.Copy(dst + (nint)pos, (nint)"Connection: close\r\nServer: Zan/1.0\r\n", 36);
+            Buffer.CopyString("Connection: close\r\nServer: Zan/1.0\r\n", 0, buf, pos, 36);
             pos = pos + 36;
         }
 
         for (int i = 0; i < hc; i = i + 1) {
             string h = this.headers[i];
             int hlen = h.Length;
-            if (hlen > 0) { NativeMemory.Copy(dst + (nint)pos, (nint)h, hlen); pos = pos + hlen; }
+            if (hlen > 0) { Buffer.CopyString(h, 0, buf, pos, hlen); pos = pos + hlen; }
             buf[pos] = 13; buf[pos + 1] = 10; pos = pos + 2;
         }
         buf[pos] = 13; buf[pos + 1] = 10; pos = pos + 2;
 
         if (bodyCopyLen > 0) {
-            NativeMemory.Copy(dst + (nint)pos, (nint)this.body, bodyCopyLen);
+            Buffer.CopyString(this.body, 0, buf, pos, bodyCopyLen);
             pos = pos + bodyCopyLen;
         }
-        return NativeMemory.GetString(dst, 0, pos);
+        return Buffer.GetString(buf, 0, pos);
     }
 
     public string BuildHeaders() { return this.BuildDirect(false); }
@@ -651,7 +643,7 @@ public class HttpResponse : IDisposable {
         for (int i = 0; i < hc; i = i + 1) {
             string line = this.headers[i];
             int lineLen = line.Length;
-            int colon = NativeMemory.Find((nint)line, 0, 58, lineLen);
+            int colon = Buffer.IndexOf(line, 0, lineLen, (byte)58);
             if (colon <= 0) { continue; }
             if (colon == 14 && HttpResponse.EqualsAsciiIgnoreCaseRange(line, 0, 14, "content-length")) {
                 int vs = colon + 1;
@@ -694,7 +686,7 @@ public class HttpResponse : IDisposable {
         nint ptr = raw.ptr;
         Span<byte> buf = new Span<byte>(ptr, len);
 
-        int nl0 = NativeMemory.Find(ptr, 0, 10, len);
+        int nl0 = raw.IndexOf((byte)10);
         if (nl0 <= 0 || (buf[nl0 - 1] & 255) != 13) { resp.statusCode = 0; return resp; }
         int lineEnd = nl0 - 1;
         if (lineEnd < 12) { resp.statusCode = 0; return resp; }
@@ -738,7 +730,7 @@ public class HttpResponse : IDisposable {
             if (rlen == 2 && (buf[rs] & 255) == 79 && (buf[rs + 1] & 255) == 75) {
                 resp.statusText = "OK";
             } else {
-                resp.statusText = rlen > 0 ? NativeMemory.GetString(ptr, rs, rlen) : "";
+                resp.statusText = rlen > 0 ? raw.Slice(rs, rlen).ToString() : "";
             }
         } else {
             resp.statusText = "";
@@ -750,13 +742,14 @@ public class HttpResponse : IDisposable {
         bool teChunked = false;
         bool framingBad = false;
         while (pos < len) {
-            int nl = NativeMemory.Find(ptr, pos, 10, len - pos);
+            int nl = raw.IndexOf((byte)10, pos);
             if (nl <= pos || (buf[nl - 1] & 255) != 13) { resp.statusCode = 0; return resp; }
             int hEnd = nl - 1;
             if (hEnd == pos) { pos = hEnd + 2; ended = true; break; }
 
-            int colon = NativeMemory.Find(ptr, pos, 58, hEnd - pos);
-            if (colon <= pos) { resp.statusCode = 0; return resp; }
+            int colonRel = raw.Slice(pos, hEnd - pos).IndexOf((byte)58);
+            if (colonRel <= 0) { resp.statusCode = 0; return resp; }
+            int colon = pos + colonRel;
 
             // 内联头部名 token 校验
             for (int k = pos; k < colon; k = k + 1) {
@@ -777,7 +770,7 @@ public class HttpResponse : IDisposable {
                 }
             }
 
-            resp.headers.Add(NativeMemory.GetString(ptr, pos, hEnd - pos));
+            resp.headers.Add(raw.Slice(pos, hEnd - pos).ToString());
 
             int nameLen = colon - pos;
             if (nameLen == 12) {
@@ -791,7 +784,7 @@ public class HttpResponse : IDisposable {
                     int ve = hEnd;
                     while (vs < ve && ((buf[vs] & 255) == 32 || (buf[vs] & 255) == 9)) { vs = vs + 1; }
                     while (ve > vs && ((buf[ve - 1] & 255) == 32 || (buf[ve - 1] & 255) == 9)) { ve = ve - 1; }
-                    resp.contentType = NativeMemory.GetString(ptr, vs, ve - vs);
+                    resp.contentType = raw.Slice(vs, ve - vs).ToString();
                 }
             } else if (nameLen == 14 && !framingBad) {
                 if (((buf[pos] & 255) | 32) == 99 && ((buf[pos + 1] & 255) | 32) == 111
@@ -848,7 +841,7 @@ public class HttpResponse : IDisposable {
             return resp;
         }
         resp.framingChunked = sawTe;
-        if (pos < len) { resp.body = NativeMemory.GetString(ptr, pos, len - pos); }
+        if (pos < len) { resp.body = raw.Slice(pos, len - pos).ToString(); }
         return resp;
     }
 

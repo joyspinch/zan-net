@@ -607,6 +607,70 @@ public class TlsStream : IDisposable {
         return await this.SendBytesAsync(data, 0, data.Length);
     }
 
+    // 同步非阻塞读取解密后的字节至调用方字节数组（零协程分配、托管边界安全）。
+    // 返回值：>0 实际读到字节数；0 对端正常关闭；-1 暂无可读密文（EAGAIN）或需异步刷出；-2 出错。
+    public int TryRecvBytesSync(byte[] buf, int offset, int max) {
+        if (!this.open || this.engine == null || buf == null || max <= 0
+            || !TlsStream.ValidReceiveRange(buf.Length, offset, max)) {
+            return -2;
+        }
+        lock (this.ioSync) {
+            if (!this.open || this.engine == null) {
+                return -2;
+            }
+            int step = this.engine.Step();
+            if (step < 0) {
+                return -2;
+            }
+            int avail = this.engine.AvailableAppData();
+            if (avail > 0) {
+                return this.engine.RecvAppData(buf, offset, max);
+            }
+            if (this.engine.IsClosed()) {
+                return 0;
+            }
+            if (this.engine.OutNetLength() > 0) {
+                return -1;
+            }
+            if (this.sock < 0) {
+                return -2;
+            }
+            if (!this.nonBlocking) {
+                Socket.SetNonBlocking(this.sock);
+                this.nonBlocking = true;
+            }
+            int iter = 0;
+            while (iter < 4) {
+                long raw = Socket.ReactorRecvPtr(this.sock, (nint)this.scratch, (long)SCRATCH, 0);
+                if (raw > 0) {
+                    this.engine.FeedNetwork(this.scratch, 0, (int)raw);
+                    step = this.engine.Step();
+                    if (step < 0) {
+                        return -2;
+                    }
+                    avail = this.engine.AvailableAppData();
+                    if (avail > 0) {
+                        return this.engine.RecvAppData(buf, offset, max);
+                    }
+                    if (this.engine.IsClosed()) {
+                        return 0;
+                    }
+                    if (this.engine.OutNetLength() > 0) {
+                        return -1;
+                    }
+                    iter = iter + 1;
+                } else if (raw == -1) {
+                    return -1;
+                } else if (raw == 0) {
+                    return 0;
+                } else {
+                    return -2;
+                }
+            }
+            return -1;
+        }
+    }
+
     // 同步非阻塞读取解密后的字节至调用方指针（零协程分配、零中转拷贝）。
     // 返回值：>0 实际读到字节数；0 对端正常关闭；-1 暂无可读密文（EAGAIN）或需异步刷出；-2 出错。
     public int TryRecvPtrSync(nint dstPtr, int max) {

@@ -156,7 +156,7 @@ public partial class HttpClient {
                 int length = resp.bodyBytesLen;
                 byte[] bytes = new byte[length];
                 if (length > 0 && resp.body != null) {
-                    NativeMemory.Copy((nint)bytes, (nint)resp.body, length);
+                    Buffer.CopyString(resp.body, 0, bytes, 0, length);
                 }
                 resp.bodyBytes = bytes;
             } else {

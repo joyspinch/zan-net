@@ -13,6 +13,10 @@ public async delegate int FramerRecvPtrFn(nint dstPtr, int cap);
 
 public delegate int FramerRecvSyncFn(nint dstPtr, int cap);
 
+public async delegate int FramerRecvBytesFn(byte[] buf, int offset, int cap);
+
+public delegate int FramerRecvBytesSyncFn(byte[] buf, int offset, int cap);
+
 public async delegate int Http1SendViewFn(StringView view);
 
 public delegate long Http1SendViewSyncFn(StringView view);

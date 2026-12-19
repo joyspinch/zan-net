@@ -28,9 +28,12 @@ public class HttpFramer : IDisposable {
     public FramerRecvFn recv;
     public FramerRecvPtrFn recvPtr;
     public FramerRecvSyncFn recvSync;
+    public FramerRecvBytesFn recvBytes;
+    public FramerRecvBytesSyncFn recvBytesSync;
     // 接收暂存区：从连接池借来的 64KB 复用缓冲区（每条连接构建一块
     // 的代价在短连接负载下比处理请求本身还贵）。
     public string buf;
+    private byte[] recvBuf;
     public int bufCap;
     // 已收到但尚未消费的字节，带显式长度。
     public ByteBuffer pend;
@@ -51,7 +54,10 @@ public class HttpFramer : IDisposable {
         this.recv = null;
         this.recvPtr = null;
         this.recvSync = null;
+        this.recvBytes = null;
+        this.recvBytesSync = null;
         this.buf = null;
+        this.recvBuf = null;
         this.bufCap = 65536;
         this.pend = null;
         this.scanned = 0;
@@ -89,6 +95,13 @@ public class HttpFramer : IDisposable {
 
     // 接收一次，把收到的字节追加到待处理缓冲区。
     // 返回收到的字节数，0 表示对端关闭。
+    private byte[] EnsureRecvBuf() {
+        if (this.recvBuf == null || this.recvBuf.Length < this.bufCap) {
+            this.recvBuf = new byte[this.bufCap];
+        }
+        return this.recvBuf;
+    }
+
     public async int Fill() {
         int n = 0;
         if (this.recvPtr != null) {
@@ -99,6 +112,16 @@ public class HttpFramer : IDisposable {
                 return 0;
             }
             this.pend.SetLength(this.pend.length + n);
+            return n;
+        }
+        if (this.recvBytes != null) {
+            byte[] rb = this.EnsureRecvBuf();
+            n = await this.recvBytes(rb, 0, this.bufCap);
+            if (n <= 0) {
+                this.closed = true;
+                return 0;
+            }
+            this.pend.WriteBytes(rb, 0, n);
             return n;
         }
         if (this.recv != null) {
@@ -135,6 +158,14 @@ public class HttpFramer : IDisposable {
             if (n <= 0) { this.closed = true; return 0; }
             if (n > room) { return -1; }
             this.pend.SetLength(this.pend.length + n);
+            return n;
+        }
+        if (this.recvBytes != null) {
+            byte[] rb = this.EnsureRecvBuf();
+            n = await this.recvBytes(rb, 0, want);
+            if (n <= 0) { this.closed = true; return 0; }
+            if (n > room) { return -1; }
+            this.pend.WriteBytes(rb, 0, n);
             return n;
         }
         if (this.recv != null) {
@@ -200,6 +231,18 @@ public class HttpFramer : IDisposable {
             if (this.pend.Length() > maxHeaderBytes) { return -431; }
             return n;
         }
+        if (this.recvBytes != null) {
+            byte[] rb = this.EnsureRecvBuf();
+            n = await this.recvBytes(rb, 0, want);
+            if (n <= 0) {
+                this.closed = true;
+                return 0;
+            }
+            if (n > room) { return -431; }
+            this.pend.WriteBytes(rb, 0, n);
+            if (this.pend.Length() > maxHeaderBytes) { return -431; }
+            return n;
+        }
         if (this.recv != null) {
             if (this.buf == null) { this.buf = TcpClient.RentRecvBuffer(this.bufCap); }
             n = await this.recv(this.buf, want);
@@ -259,7 +302,19 @@ public class HttpFramer : IDisposable {
             }
             return false;
         }
-        if (this.recv != null || this.sock < 0) {
+        if (this.recvBytesSync != null) {
+            byte[] rb = this.EnsureRecvBuf();
+            int n = this.recvBytesSync(rb, 0, want);
+            if (n > 0) {
+                this.pend.WriteBytes(rb, 0, n);
+                return true;
+            }
+            if (n == 0 || n <= -2) {
+                this.closed = true;
+            }
+            return false;
+        }
+        if (this.recv != null || this.recvBytes != null || this.sock < 0) {
             return false;
         }
         if (!this.nonBlocking) {
@@ -283,7 +338,8 @@ public class HttpFramer : IDisposable {
             headerEnd = -431;
             return true;
         }
-        if (this.recv != null || (this.recvPtr != null && this.recvSync == null)) {
+        if (this.recv != null || (this.recvPtr != null && this.recvSync == null)
+            || (this.recvBytes != null && this.recvBytesSync == null)) {
             if (measure) {
                 this.HeadStartUs = this.pend.Length() > 0 ? Stopwatch.GetMicroseconds() : 0;
             }
@@ -295,7 +351,7 @@ public class HttpFramer : IDisposable {
             headerEnd = 0;
             return false;
         }
-        if (this.recvSync == null && this.sock < 0) {
+        if (this.recvSync == null && this.recvBytesSync == null && this.sock < 0) {
             if (measure) { this.HeadStartUs = 0; }
             headerEnd = 0;
             return false;
@@ -316,6 +372,30 @@ public class HttpFramer : IDisposable {
             if (this.recvSync != null) {
                 this.pend.EnsureRoom(want);
                 raw = (long)this.recvSync(this.pend.data + (nint)this.pend.length, want);
+            } else if (this.recvBytesSync != null) {
+                byte[] rb = this.EnsureRecvBuf();
+                raw = (long)this.recvBytesSync(rb, 0, want);
+                if (raw > 0) {
+                    int n = (int)raw;
+                    if (measure && this.HeadStartUs == 0) {
+                        this.HeadStartUs = Stopwatch.GetMicroseconds();
+                    }
+                    if (n > room) {
+                        headerEnd = -431;
+                        return true;
+                    }
+                    this.pend.WriteBytes(rb, 0, n);
+                    if (this.pend.Length() > maxHeaderBytes) {
+                        headerEnd = -431;
+                        return true;
+                    }
+                    he = this.HeaderEnd();
+                    if (this.pend.Length() > maxHeaderBytes) {
+                        headerEnd = -431;
+                        return true;
+                    }
+                    continue;
+                }
             } else {
                 if (!this.nonBlocking) {
                     Socket.SetNonBlocking(this.sock);
@@ -379,6 +459,15 @@ public class HttpFramer : IDisposable {
                 }
                 if (n > room) { return -431; }
                 this.pend.SetLength(this.pend.length + n);
+            } else if (this.recvBytes != null) {
+                byte[] rb = this.EnsureRecvBuf();
+                n = await this.recvBytes(rb, 0, want);
+                if (n <= 0) {
+                    this.closed = true;
+                    return 0;
+                }
+                if (n > room) { return -431; }
+                this.pend.WriteBytes(rb, 0, n);
             } else if (this.recv != null) {
                 if (this.buf == null) { this.buf = TcpClient.RentRecvBuffer(this.bufCap); }
                 n = await this.recv(this.buf, want);
@@ -807,9 +896,7 @@ public class HttpFramer : IDisposable {
                 // size 已由上面的 maxBodyBytes 判定钳在 int 范围内；零临时串直接拷贝。
                 int chunk = (int)size;
                 if (chunk > 0) {
-                    acc.EnsureRoom(chunk);
-                    NativeMemory.Copy(acc.data + (nint)acc.length, this.pend.Raw() + (nint)pos, chunk);
-                    acc.length = acc.length + chunk;
+                    acc.WriteBytes(this.pend.Raw() + (nint)pos, chunk);
                 }
                 decoded = decoded + chunk;
                 pos = pos + chunk;
@@ -887,6 +974,7 @@ public class HttpFramer : IDisposable {
             TcpClient.ReturnRecvBuffer(this.buf, this.bufCap);
             this.buf = null;
         }
+        this.recvBuf = null;
         if (this.pend != null) {
             this.pend.Free();
             this.pend = null;

@@ -155,12 +155,11 @@ public partial class HttpClient {
             || (wasBinary && (resp.bodyBytes == null || encodedLength > resp.bodyBytes.Length))) {
             throw new HttpRequestException("encoded response body exceeds budget or has invalid length");
         }
-        // Preserve embedded NUL bytes by copying exact tracked byte count via NativeMemory.Copy.
         byte[] cur = new byte[encodedLength];
         if (wasBinary) {
-            NativeMemory.Copy((nint)cur, (nint)resp.bodyBytes, encodedLength);
+            Buffer.BlockCopy(resp.bodyBytes, 0, cur, 0, encodedLength);
         } else {
-            NativeMemory.Copy((nint)cur, (nint)resp.body, encodedLength);
+            Buffer.CopyString(resp.body, 0, cur, 0, encodedLength);
         }
         for (int i = codings.Count - 1; i >= 0; i = i - 1) {
             string coding = codings[i];

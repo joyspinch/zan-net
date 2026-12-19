@@ -39,41 +39,35 @@ public partial class HttpClient {
                     this.WriteBudget(), this.TotalBudget());
                 channel.deadlineWatch = watch;
                 int sent = 0;
-                StringView reqView = StringView.FromString(req);
+                int reqLen = req.Length;
+                byte[] reqBytes = new byte[reqLen];
+                if (reqLen > 0) { Buffer.CopyString(req, 0, reqBytes, 0, reqLen); }
                 if (channel.tls != null) {
-                    long syncRes = channel.tls.TrySendViewSyncRaw(reqView);
+                    long syncRes = channel.tls.TrySendBytesSyncRaw(reqBytes, 0, reqLen);
                     if (syncRes >= 0L) {
                         sent = (int)syncRes;
                     } else if (syncRes == -1L) {
                         sent = -1;
                     } else {
                         int alreadyEnc = (int)((-syncRes) - 2L);
-                        int remSent = await channel.tls.SendPtrAsync(
-                            reqView.ptr + (nint)alreadyEnc, reqView.length - alreadyEnc);
-                        sent = remSent >= 0 ? reqView.length : -1;
+                        int remSent = await channel.tls.SendBytesAsync(
+                            reqBytes, alreadyEnc, reqLen - alreadyEnc);
+                        sent = remSent >= 0 ? reqLen : -1;
                     }
                 } else {
-                    channel.conn.EnsureNonBlocking();
-                    nint sock = channel.conn.Sock();
-                    int totalSent = 0;
-                    while (totalSent < reqView.length) {
-                        int n = (int)Socket.ReactorSendPtr(sock, reqView.ptr + (nint)totalSent,
-                            (long)(reqView.length - totalSent), 0);
-                        if (n > 0) {
-                            totalSent = totalSent + n;
-                        } else if (n == -1) {
-                            int remSent = await channel.conn.SendPtrAsync(
-                                reqView.ptr + (nint)totalSent, reqView.length - totalSent);
-                            if (remSent >= 0) { totalSent = totalSent + remSent; }
-                            break;
-                        } else {
-                            break;
-                        }
+                    int syncSent = channel.conn.TrySendBytesSync(reqBytes, 0, reqLen);
+                    if (syncSent == reqLen) {
+                        sent = reqLen;
+                    } else if (syncSent >= 0) {
+                        int remSent = await channel.conn.SendBytesAsync(
+                            reqBytes, syncSent, reqLen - syncSent);
+                        sent = remSent >= 0 ? syncSent + remSent : syncSent;
+                    } else {
+                        sent = -1;
                     }
-                    sent = totalSent;
                 }
                 HttpResponse resp = null;
-                if (sent != reqView.length) {
+                if (sent != reqLen) {
                     if (HttpDeadline.Expired(watch)) { this.FailTimeout(); }
                     if (!reused || !retryStale) { throw new HttpRequestException("request write failed"); }
                 } else {
