@@ -658,7 +658,14 @@ public class DownloadJob {
         if (it == null) { return; }
         string p = it.ProgressFile();
         if (!File.Exists(p)) { return; }
-        string text = File.ReadAllText(p).Trim();
+        string text = "";
+        try {
+            long sz = File.GetSize64(p);
+            if (sz < 0L || sz > 65536L) { return; }
+            text = File.ReadAllText(p).Trim();
+        } catch (Exception _ex) {
+            return;
+        }
         int slash = text.IndexOf("/");
         if (slash <= 0) { return; }
         this.got = Convert.ToInt64(text.Substring(0, slash));

@@ -278,6 +278,10 @@ public class TlsContext {
         if (chain == null || chain.Count == 0 || chain[0] == null) {
             return null;
         }
+        int keySize = File.GetSize(keyFile);
+        if (keySize < 1 || keySize > MAX_TRUST_CERT_BYTES) {
+            return null;
+        }
         string privKeyPem = File.ReadAllText(keyFile);
         RsaKey rsa = RsaKey.FromPrivatePem(privKeyPem);
         EcKey ec = rsa == null ? EcKey.FromPrivatePem(privKeyPem) : null;
