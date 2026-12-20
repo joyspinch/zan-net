@@ -10,6 +10,19 @@ namespace Zan.Net.Tls;
 public partial class TlsEngine {
     /* ---- 服务端握手实现 ---- */
 
+    private const long MaxKeyFileBytes = 1048576L;
+
+    private static string ReadKeyFileBounded(string path) {
+        if (path == null || path == "" || !File.Exists(path)) { return ""; }
+        try {
+            long sz = File.GetSize64(path);
+            if (sz < 0L || sz > MaxKeyFileBytes) { return ""; }
+            return File.ReadAllText(path);
+        } catch (Exception _ex) {
+            return "";
+        }
+    }
+
     private static int DispatchServerHandshake(TlsEngine engine, int msgType, byte[] fullMsg, byte[] body) {
         if (msgType == TlsRecord.HandshakeClientHello) {
             return engine.HandleClientHello(fullMsg, body);
@@ -379,7 +392,7 @@ public partial class TlsEngine {
             EcKey ecKey = this.cachedEcKey;
             if (ecKey == null) {
                 string privKeyPem = "";
-                if (this.keyFile != null && File.Exists(this.keyFile)) { privKeyPem = File.ReadAllText(this.keyFile); }
+                privKeyPem = ReadKeyFileBounded(this.keyFile);
                 ecKey = EcKey.FromPrivatePem(privKeyPem);
             }
             if (ecKey == null) {
@@ -391,7 +404,7 @@ public partial class TlsEngine {
             RsaKey rsaKey = this.cachedKey;
             if (rsaKey == null) {
                 string privKeyPem = "";
-                if (this.keyFile != null && File.Exists(this.keyFile)) { privKeyPem = File.ReadAllText(this.keyFile); }
+                privKeyPem = ReadKeyFileBounded(this.keyFile);
                 rsaKey = RsaKey.FromPrivatePem(privKeyPem);
             }
             if (rsaKey == null || !rsaKey.HasPrivateKey()) {
@@ -587,7 +600,7 @@ public partial class TlsEngine {
             EcKey ecKey = this.cachedEcKey;
             if (ecKey == null) {
                 string privKeyPem = "";
-                if (this.keyFile != null && File.Exists(this.keyFile)) { privKeyPem = File.ReadAllText(this.keyFile); }
+                privKeyPem = ReadKeyFileBounded(this.keyFile);
                 ecKey = EcKey.FromPrivatePem(privKeyPem);
             }
             if (ecKey == null) {
@@ -600,7 +613,7 @@ public partial class TlsEngine {
             RsaKey rsaKey = this.cachedKey;
             if (rsaKey == null) {
                 string privKeyPem = "";
-                if (this.keyFile != null && File.Exists(this.keyFile)) { privKeyPem = File.ReadAllText(this.keyFile); }
+                privKeyPem = ReadKeyFileBounded(this.keyFile);
                 rsaKey = RsaKey.FromPrivatePem(privKeyPem);
             }
             if (rsaKey == null || !rsaKey.HasPrivateKey()) {
