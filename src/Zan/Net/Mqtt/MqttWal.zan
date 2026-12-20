@@ -87,6 +87,8 @@ public class MqttWal {
         this.Append("QK|" + Convert.ToBase64String(clientId.ToBytes()) + "|" + Convert.ToString(packetId) + "\n");
     }
 
+    private const long MaxWalFileBytes = 67108864L;
+
     public bool Recover(List<MqttRetainedMessage> outRetained, List<MqttInflightMessage> outInflight) {
         if (outRetained == null || outInflight == null) { return false; }
         lock (this.walLock) {
@@ -94,6 +96,10 @@ public class MqttWal {
                 return true;
             }
             try {
+                long walSize = File.GetSize64(this.filePath);
+                if (walSize < 0L || walSize > MaxWalFileBytes) {
+                    return false;
+                }
                 Dictionary<string, int> retainedIdx = new Dictionary<string, int>();
                 for (int r = 0; r < outRetained.Count; r = r + 1) {
                     retainedIdx[outRetained[r].topic] = r;

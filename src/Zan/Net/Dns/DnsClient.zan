@@ -80,6 +80,8 @@ public class DnsClient : IDisposable {
     }
 
     // 从系统 hosts 文件或本地表查询主机名映射（同时支持空格与 Tab 分隔，零中间 Split 分配）
+    private const long MaxHostsFileBytes = 16777216L;
+
     public static string LookupHosts(string domain) {
         if (domain == null || domain.Length == 0) { return ""; }
         string hostsFile = "";
@@ -90,6 +92,8 @@ public class DnsClient : IDisposable {
         #endif
         if (!File.Exists(hostsFile)) { return ""; }
         try {
+            long hostsSize = File.GetSize64(hostsFile);
+            if (hostsSize < 0L || hostsSize > MaxHostsFileBytes) { return ""; }
             List<string> lines = File.ReadAllLines(hostsFile);
             for (int i = 0; i < lines.Count; i = i + 1) {
                 string line = lines[i];
