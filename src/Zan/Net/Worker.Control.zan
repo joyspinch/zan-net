@@ -64,10 +64,23 @@ public partial class Worker {
         File.Delete(CtlPortFile());
     }
 
-    private static int RecordedControlPort() {
+    private const long MaxCtlFileBytes = 4096L;
+
+    private static string ReadCtlFileBounded() {
         string f = CtlPortFile();
-        if (!File.Exists(f)) { return 0; }
-        string body = File.ReadAllText(f);
+        if (!File.Exists(f)) { return ""; }
+        try {
+            long sz = File.GetSize64(f);
+            if (sz < 0L || sz > MaxCtlFileBytes) { return ""; }
+            return File.ReadAllText(f);
+        } catch (Exception _ex) {
+            return "";
+        }
+    }
+
+    private static int RecordedControlPort() {
+        string body = ReadCtlFileBounded();
+        if (body.Length == 0) { return 0; }
         int port = 0;
         for (int i = 0; i < body.Length; i = i + 1) {
             int c = body[i] & 255;
@@ -103,9 +116,8 @@ public partial class Worker {
     }
 
     private static string RecordedCtlToken() {
-        string f = CtlPortFile();
-        if (!File.Exists(f)) { return ""; }
-        string body = File.ReadAllText(f);
+        string body = ReadCtlFileBounded();
+        if (body.Length == 0) { return ""; }
         int sp = 0 - 1;
         for (int i = 0; i < body.Length; i = i + 1) {
             if ((body[i] & 255) == 32) { sp = i; break; }
