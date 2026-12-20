@@ -98,7 +98,7 @@ public partial class Worker {
     // 凭据——CSPRNG 不可用时退回旧形态，甄别仍然工作。
     private static string CtlToken() {
         if (ctlToken == "") {
-            byte[] rnd = RandomNumberGenerator.GetBytes(16);
+            byte[]? rnd = RandomNumberGenerator.GetBytes(16);
             if (rnd != null) {
                 ctlToken = ByteHex(rnd, 16);
             } else {

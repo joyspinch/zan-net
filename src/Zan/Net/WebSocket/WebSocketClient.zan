@@ -46,7 +46,7 @@ public class WebSocketClient : IDisposable {
         ws.conn = await TcpClient.ConnectAsync(host, port);
         if (ws.conn == null) { return ws; }
 
-        byte[] keyBytes = RandomNumberGenerator.GetBytes(16);
+        byte[]? keyBytes = RandomNumberGenerator.GetBytes(16);
         if (keyBytes == null || keyBytes.Length < 16) { ws.conn.Close(); return ws; }
         string key = Base64.Encode(keyBytes, 16);
 

@@ -57,7 +57,7 @@ public class WssClient : IDisposable {
             client.CloseNow(); return client;
         }
 
-        byte[] keyBytes = RandomNumberGenerator.GetBytes(16);
+        byte[]? keyBytes = RandomNumberGenerator.GetBytes(16);
         if (keyBytes == null || keyBytes.Length < 16) {
             client.CloseNow();
             return client;

@@ -147,7 +147,7 @@ public class WsFrame {
     }
 
     public byte[] EncodeMasked() {
-        byte[] mask = RandomNumberGenerator.GetBytes(4);
+        byte[]? mask = RandomNumberGenerator.GetBytes(4);
         if (mask == null || mask.Length < 4) {
             throw new InvalidOperationException("CSPRNG failed to generate WebSocket frame mask");
         }
