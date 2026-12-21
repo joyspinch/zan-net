@@ -255,14 +255,19 @@ public class CookieJar {
         if (!deleted) {
             if (this.items.Count >= 4096) {
                 this.DropExpired();
-                if (this.items.Count >= 4096) {
-                    if (this.items[0].Expires() > 0) {
-                        this.expiringCount = this.expiringCount - 1;
-                    }
-                    this.items.RemoveAt(0);
-                }
             }
-            this.items.Add(c);
+            if (this.items.Count >= 4096) {
+                if (this.items[0].Expires() > 0) {
+                    this.expiringCount = this.expiringCount - 1;
+                }
+                int lastIdx = this.items.Count - 1;
+                for (int k = 0; k < lastIdx; k = k + 1) {
+                    this.items[k] = this.items[k + 1];
+                }
+                this.items[lastIdx] = c;
+            } else {
+                this.items.Add(c);
+            }
             if (c.expires > 0) {
                 this.expiringCount = this.expiringCount + 1;
             }

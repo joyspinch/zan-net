@@ -944,3 +944,5 @@ public class Http2ServerConnection : IDisposable {
         }
     }
 }
+
+public async delegate int Http2SendFn(byte[] data, int len);
