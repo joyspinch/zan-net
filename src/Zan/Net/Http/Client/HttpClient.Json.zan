@@ -1,0 +1,84 @@
+using System;
+using Zan.Json;
+using Zan.Net.Http;
+
+namespace Zan.Net.Http.Client;
+
+// HttpClient.Json.zan - 零仪式感一跳强类型 JSON 与零 DOM JsonDoc HTTP 客户端门面（内置 2xx 状态码防线）
+public partial class HttpClient {
+    private HttpResponse EnsureSuccessJson(HttpResponse resp) {
+        HttpResponse decoded = this.ApplyContentEncoding(resp);
+        if (decoded == null) {
+            throw new HttpRequestException("empty HTTP response");
+        }
+        if (decoded.statusCode < 200 || decoded.statusCode >= 300) {
+            throw new HttpRequestException("HTTP status " + Convert.ToString(decoded.statusCode));
+        }
+        return decoded;
+    }
+
+    public async T GetJsonAsync<T>(string path) {
+        HttpResponse resp = this.EnsureSuccessJson(await this.RequestAsync("GET", path, "", false));
+        return Json.Deserialize<T>(resp.body);
+    }
+
+    public async JsonDoc GetJsonDocAsync(string path) {
+        HttpResponse resp = this.EnsureSuccessJson(await this.RequestAsync("GET", path, "", false));
+        return JsonDoc.Parse(resp.body);
+    }
+
+    public async TResponse PostJsonAsync<TRequest, TResponse>(string path, TRequest data) {
+        string payload = Json.Serialize<TRequest>(data);
+        HttpResponse resp = this.EnsureSuccessJson(await this.RequestAsync("POST", path, payload, true));
+        return Json.Deserialize<TResponse>(resp.body);
+    }
+
+    public async JsonDoc PostJsonDocAsync<TRequest>(string path, TRequest data) {
+        string payload = Json.Serialize<TRequest>(data);
+        HttpResponse resp = this.EnsureSuccessJson(await this.RequestAsync("POST", path, payload, true));
+        return JsonDoc.Parse(resp.body);
+    }
+
+    public async JsonDoc PostJsonDocAsync(string path, string json) {
+        HttpResponse resp = this.EnsureSuccessJson(await this.RequestAsync("POST", path, json != null ? json : "", true));
+        return JsonDoc.Parse(resp.body);
+    }
+
+    public async TResponse PutJsonAsync<TRequest, TResponse>(string path, TRequest data) {
+        string payload = Json.Serialize<TRequest>(data);
+        HttpResponse resp = this.EnsureSuccessJson(await this.RequestAsync("PUT", path, payload, true));
+        return Json.Deserialize<TResponse>(resp.body);
+    }
+
+    public async TResponse PatchJsonAsync<TRequest, TResponse>(string path, TRequest data) {
+        string payload = Json.Serialize<TRequest>(data);
+        HttpResponse resp = this.EnsureSuccessJson(await this.RequestAsync("PATCH", path, payload, true));
+        return Json.Deserialize<TResponse>(resp.body);
+    }
+
+    public async TResponse DeleteJsonAsync<TResponse>(string path) {
+        HttpResponse resp = this.EnsureSuccessJson(await this.RequestAsync("DELETE", path, "", false));
+        return Json.Deserialize<TResponse>(resp.body);
+    }
+
+    public async bool TryGetJsonAsync<T>(string path, out T value, out int statusCode) {
+        value = default(T);
+        HttpResponse decoded = this.ApplyContentEncoding(await this.RequestAsync("GET", path, "", false));
+        statusCode = decoded != null ? decoded.statusCode : 0;
+        if (decoded == null || statusCode < 200 || statusCode >= 300) {
+            return false;
+        }
+        return Json.TryDeserialize<T>(decoded.body, out value);
+    }
+
+    public async bool TryPostJsonAsync<TRequest, TResponse>(string path, TRequest data, out TResponse value, out int statusCode) {
+        value = default(TResponse);
+        string payload = Json.Serialize<TRequest>(data);
+        HttpResponse decoded = this.ApplyContentEncoding(await this.RequestAsync("POST", path, payload, true));
+        statusCode = decoded != null ? decoded.statusCode : 0;
+        if (decoded == null || statusCode < 200 || statusCode >= 300) {
+            return false;
+        }
+        return Json.TryDeserialize<TResponse>(decoded.body, out value);
+    }
+}

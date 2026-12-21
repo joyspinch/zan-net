@@ -200,7 +200,7 @@ public class CoapClient : IDisposable {
         try {
             int msgId = this.nextMsgId & 65535;
             this.nextMsgId = (this.nextMsgId % 65535) + 1;
-            byte[] rtokBytes = RandomNumberGenerator.GetBytes(2);
+            byte[]? rtokBytes = RandomNumberGenerator.GetBytes(2);
             int tok = 0;
             if (rtokBytes != null) {
                 tok = ((rtokBytes[0] & 255) << 8) | (rtokBytes[1] & 255);

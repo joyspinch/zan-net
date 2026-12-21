@@ -42,7 +42,7 @@ public class DnsClient : IDisposable {
     }
 
     private int NextTxId() {
-        byte[] rb = RandomNumberGenerator.GetBytes(2);
+        byte[]? rb = RandomNumberGenerator.GetBytes(2);
         if (rb != null && rb.Length >= 2) {
             int id = ((rb[0] & 255) << 8) | (rb[1] & 255);
             if (id == 0) { id = 1; }

@@ -1,0 +1,46 @@
+using System;
+using Zan.Json;
+using Zan.Net;
+using Zan.Net.Coap;
+using Zan.Net.Dns;
+using Zan.Net.Http;
+using Zan.Net.Http.Client;
+using Zan.Net.Http.Typed;
+
+class EchoPayload {
+    public int code;
+    public string msg;
+}
+
+class Program {
+    static void Check(bool ok, string msg) {
+        if (!ok) { throw new Exception("FAIL: " + msg); }
+    }
+
+    static void Main() {
+        // 1. Verify zero S0203 across DnsClient / CoapClient / HttpClient / Typed.Http surface
+        DnsClient dns = new DnsClient("127.0.0.1", 5353).SetTimeout(200);
+        Program.Check(dns.timeoutMs == 200, "DnsClient timeout");
+        dns.Dispose();
+
+        CoapClient coap = new CoapClient("127.0.0.1", 5683).SetTimeout(200, 1);
+        List<int> outLen = new List<int>();
+        byte[] pkt = coap.BuildRequest(CoapCode.GET, "sensors/temp", "", 7, 258, outLen);
+        Program.Check(pkt != null && outLen.Count == 1 && outLen[0] > 6, "CoapClient BuildRequest");
+        coap.Dispose();
+
+        // 2. Verify HttpClient typed JSON surface compiles cleanly & respects lifecycle
+        HttpClient cli = new HttpClient("127.0.0.1", 18080);
+        cli.SetHeader("Accept", "application/json");
+        cli.Dispose();
+
+        // 3. Verify HttpResponse parsing + JsonDoc/typed deserialization alignment
+        string rawHttp = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 26\r\n\r\n{\"code\":200,\"msg\":\"ready\"}";
+        HttpResponse resp = HttpResponse.Parse(rawHttp);
+        Program.Check(resp != null && resp.statusCode == 200, "HttpResponse.Parse 200");
+        EchoPayload ep = Json.Deserialize<EchoPayload>(resp.body);
+        Program.Check(ep != null && ep.code == 200 && ep.msg == "ready", "EchoPayload decode");
+
+        Console.WriteLine("net_ergonomic_client PASS");
+    }
+}

@@ -14,22 +14,63 @@ public class Http : Zan.Net.Http.Simple.Http {
         return await Http.SendJsonAsync<T>("GET", url, "", policy, cancellationToken);
     }
 
+    public static async Task<JsonDoc> GetJsonDocAsync(string url, ExternalCallPolicy policy = null,
+            CancellationToken cancellationToken = null) {
+        return await Http.SendJsonDocAsync("GET", url, "", policy, cancellationToken);
+    }
+
     public static async Task<TResponse> PostJsonAsync<TRequest, TResponse>(string url, TRequest data,
             ExternalCallPolicy policy = null, CancellationToken cancellationToken = null) {
         if (cancellationToken != null) { cancellationToken.ThrowIfCancellationRequested(); }
         return await Http.SendJsonAsync<TResponse>("POST", url, Json.Serialize<TRequest>(data), policy, cancellationToken);
     }
 
+    public static async Task<JsonDoc> PostJsonDocAsync<TRequest>(string url, TRequest data,
+            ExternalCallPolicy policy = null, CancellationToken cancellationToken = null) {
+        if (cancellationToken != null) { cancellationToken.ThrowIfCancellationRequested(); }
+        return await Http.SendJsonDocAsync("POST", url, Json.Serialize<TRequest>(data), policy, cancellationToken);
+    }
+
+    public static async Task<TResponse> PutJsonAsync<TRequest, TResponse>(string url, TRequest data,
+            ExternalCallPolicy policy = null, CancellationToken cancellationToken = null) {
+        if (cancellationToken != null) { cancellationToken.ThrowIfCancellationRequested(); }
+        return await Http.SendJsonAsync<TResponse>("PUT", url, Json.Serialize<TRequest>(data), policy, cancellationToken);
+    }
+
+    public static async Task<TResponse> PatchJsonAsync<TRequest, TResponse>(string url, TRequest data,
+            ExternalCallPolicy policy = null, CancellationToken cancellationToken = null) {
+        if (cancellationToken != null) { cancellationToken.ThrowIfCancellationRequested(); }
+        return await Http.SendJsonAsync<TResponse>("PATCH", url, Json.Serialize<TRequest>(data), policy, cancellationToken);
+    }
+
+    public static async Task<TResponse> DeleteJsonAsync<TResponse>(string url, ExternalCallPolicy policy = null,
+            CancellationToken cancellationToken = null) {
+        return await Http.SendJsonAsync<TResponse>("DELETE", url, "", policy, cancellationToken);
+    }
+
     private static async Task<T> SendJsonAsync<T>(string method, string url, string body,
             ExternalCallPolicy policy, CancellationToken token) {
         if (token != null) { token.ThrowIfCancellationRequested(); }
-        string contentType = method == "POST" ? "application/json" : "";
-        using (HttpResponse response = await Http.SendAsync(method, url, body, contentType, policy)) {
+        string contentType = (body != null && body.Length > 0) ? "application/json" : "";
+        using (HttpResponse response = await Http.SendAsync(method, url, body != null ? body : "", contentType, policy)) {
             if (token != null) { token.ThrowIfCancellationRequested(); }
             if (response.statusCode < 200 || response.statusCode >= 300) {
                 throw new HttpRequestException("HTTP status " + Convert.ToString(response.statusCode));
             }
             return Json.Deserialize<T>(response.body);
+        }
+    }
+
+    private static async Task<JsonDoc> SendJsonDocAsync(string method, string url, string body,
+            ExternalCallPolicy policy, CancellationToken token) {
+        if (token != null) { token.ThrowIfCancellationRequested(); }
+        string contentType = (body != null && body.Length > 0) ? "application/json" : "";
+        using (HttpResponse response = await Http.SendAsync(method, url, body != null ? body : "", contentType, policy)) {
+            if (token != null) { token.ThrowIfCancellationRequested(); }
+            if (response.statusCode < 200 || response.statusCode >= 300) {
+                throw new HttpRequestException("HTTP status " + Convert.ToString(response.statusCode));
+            }
+            return JsonDoc.Parse(response.body);
         }
     }
 }
