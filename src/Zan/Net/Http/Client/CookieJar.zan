@@ -409,15 +409,20 @@ public class CookieJar {
     private void DropExpired() {
         if (this.expiringCount <= 0) { return; }
         long now = CookieJar.NowUnixSeconds();
-        int i = 0;
-        while (i < this.items.Count) {
-            long at = this.items[i].Expires();
+        int n = this.items.Count;
+        int w = 0;
+        for (int r = 0; r < n; r = r + 1) {
+            Cookie cur = this.items[r];
+            long at = cur.Expires();
             if (at > 0 && at <= now) {
-                this.items.RemoveAt(i);
                 this.expiringCount = this.expiringCount - 1;
             } else {
-                i = i + 1;
+                if (w != r) { this.items[w] = cur; }
+                w = w + 1;
             }
+        }
+        for (int k = n - 1; k >= w; k = k - 1) {
+            this.items.RemoveAt(k);
         }
     }
 
