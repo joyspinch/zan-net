@@ -206,9 +206,6 @@ public class TcpListener : IDisposable {
         }
     }
 
-    private int PendingAccepts() {
-        lock (this.sync) { return this.activeAccepts; }
-    }
 
     // 请求停止并等挂起的 accept 清理完成、fd 已释放。
     public async void StopAsync() {

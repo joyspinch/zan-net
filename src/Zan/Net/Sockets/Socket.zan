@@ -420,9 +420,7 @@ public class Socket : IDisposable {
     // 事件循环），字面量 IP 走同步快路径。供 ConnectAsync /
     // SendToAsync 使用。
     private static async byte[] BuildSockAddrAsync(string ip, int port) {
-        Socket.MarkResolveFailed(false);
         if (ip == "0.0.0.0" || ip == "") {
-            Socket.MarkResolveFailed(true);
             return null;
         }
         if (Socket.IsNumericHost(ip)) {
@@ -436,7 +434,6 @@ public class Socket : IDisposable {
             for (int i = 0; i < 16; i = i + 1) { v4[i] = addr[i]; }
             return v4;
         }
-        Socket.MarkResolveFailed(true);
         return null;
     }
 
@@ -641,29 +638,6 @@ public class Socket : IDisposable {
         return rc;
     }
 
-    // 发起非阻塞连接，然后在 IO reactor 上挂起
-    // 直到连接确定。成功返回 0，失败返回非零错误
-    // 码（SO_ERROR，如拒绝/不可达；无错误码时为 -1）
-    // 。要求套接字为非阻塞。
-    // reactor 的可写就绪唤醒可能早于挂起的连接
-    // 确定（尤其是 Windows，零字节发送探测会提前完成，
-    // 连接失败通过异常集合报告），因此
-    // 每次唤醒后用 ConnectStatus 检查结果，仍在进行中时
-    // 稍作延迟再轮询。
-    // 把 IP 文本解析为 sockaddr 用的 IPv4 整数地址
-    // （0.0.0.0/空串 → 0）。字面量 IP 直接用 inet_addr；
-    // 主机名通过异步 DNS 解析（<see cref="ResolveAsync"/>），
-    // 在后台线程执行，不会阻塞事件循环。
-    private static async int AsyncResolveIp(string ip) {
-        if (ip == "0.0.0.0" || ip == "") {
-            return 0;
-        }
-        int ipAddr = InetAddr(ip);
-        if (ipAddr == 0 - 1) {
-            ipAddr = await Socket.ResolveAsync(ip);
-        }
-        return ipAddr;
-    }
 
     // 连接到 `ip:port`，默认截止 120 秒。针对黑洞地址无法唤醒 reactor
     // 的场景，与带超时的重载共用同一条退避轮询路径，超时返回 -3（套接字留给调用方关闭）。
@@ -684,7 +658,6 @@ public class Socket : IDisposable {
     public static async int ConnectAsync(nint sock, string ip, int port, int timeoutMs) {
         byte[] addr = await Socket.BuildSockAddrAsync(ip, port);
         if (addr == null) {
-            Socket.MarkResolveFailed(true);
             return -1;
         }
         int family = Socket.SockAddrFamily(addr, addr.Length);
@@ -1116,12 +1089,6 @@ public class Socket : IDisposable {
         return await Socket.ResolveAsync(hostname);
     }
 
-    // 将主机名解析为 IP 地址。若无法解析则返回 ""；
-    // 否则返回原主机名。
-    private static string Resolve(string hostname) {
-        if (NetRuntime.ResolveIpv4(hostname) == 0) { return ""; }
-        return hostname;
-    }
 
     // 远端 IP 地址文本。拷贝语义：返回的托管字符串拥有自己的
     // 字节，不受线程共享格式化缓冲或 await 后协程迁移的影响
@@ -1154,7 +1121,6 @@ public class Socket : IDisposable {
     // 而不是事后查询。LastSocketError() 返回的就是这个缓存。
     // 采用 ThreadLocal 严格隔离各线程/协程错误状态。
     private static ThreadLocal<int> tlLastError = new ThreadLocal<int>();
-    private static ThreadLocal<bool> tlResolveFailed = new ThreadLocal<bool>();
 
     // 失败检查点处立即捕获平台错误码（见 lastError 上的说明）。
     public static void CaptureLastError() {
@@ -1169,18 +1135,7 @@ public class Socket : IDisposable {
         }
     }
 
-    // 最近一次解析是否失败（BuildSockAddrAsync / ConnectAsync 置位）。
-    private static bool LastResolveFailed() {
-        if (Socket.tlResolveFailed == null) { return false; }
-        return Socket.tlResolveFailed.Value;
-    }
 
-    // 更新 LastResolveFailed 报告的标志。
-    private static void MarkResolveFailed(bool failed) {
-        if (Socket.tlResolveFailed != null) {
-            Socket.tlResolveFailed.Value = failed;
-        }
-    }
 
     // IPv4 文本 → 整数（字节序与 <c>inet_addr</c> 一致，第一段在低
     // 字节），再按点分十进制的高位在前重排为 0..4294967295；

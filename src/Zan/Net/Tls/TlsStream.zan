@@ -247,12 +247,6 @@ public class TlsStream : IDisposable {
         return this.engine.PeerCertificateText();
     }
 
-    private static string SpkiPinOf(TlsStream stream) {
-        if (stream == null || stream.engine == null) { return ""; }
-        X509Certificate cert = stream.engine.PeerCertificate();
-        if (cert == null) { return ""; }
-        return cert.SpkiSha256Pin();
-    }
 
     private void ReleaseFlush() {
         lock (this.ioSync) {

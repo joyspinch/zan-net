@@ -682,12 +682,6 @@ public partial class HttpClient : IDisposable {
             + Convert.ToString(have) + "-\r\n\r\n";
     }
 
-    // 把响应里的 Set-Cookie 交给存储。未启用 cookie 时什么都不做，
-    // 所以调用点不必自己判空。
-    private void AbsorbCookies(string path, string raw) {
-        if (this.jar == null) { return; }
-        this.jar.AbsorbHead(this.host, path, raw);
-    }
 
     private void AbsorbCookiesView(string path, StringView raw) {
         if (this.jar == null) { return; }

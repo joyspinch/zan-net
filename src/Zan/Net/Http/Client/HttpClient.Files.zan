@@ -878,16 +878,4 @@ public partial class HttpClient {
         return written;
     }
 
-    // 分配一个可写的 ARC 托管字节缓冲区（内容为空格）。
-    // 原始 calloc 块不带字符串引用计数头，交给 ARC 会出错。
-    private static string NewBuffer(int size) {
-        if (size <= 0) { return ""; }
-        StringBuilder sb = new StringBuilder();
-        string chunk64 = "                                                                ";
-        int full = size / 64;
-        for (int i = 0; i < full; i = i + 1) { sb.Append(chunk64); }
-        int rem = size % 64;
-        if (rem > 0) { sb.Append(chunk64.Substring(0, rem)); }
-        return sb.ToString();
-    }
 }

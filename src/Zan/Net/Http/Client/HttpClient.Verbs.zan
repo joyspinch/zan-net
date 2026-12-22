@@ -190,25 +190,7 @@ public partial class HttpClient {
         return v;
     }
 
-    // 以追加模式把文本写入文件；打不开时静默放弃。
-    private static void AppendText(string file, string s) {
-        FileStream fs = HttpClient.TryOpenFile(file, "ab");
-        if (fs != null) {
-            try {
-                if (s != null && s.Length > 0) {
-                    fs.WriteFrom((nint)s, s.Length);
-                }
-            } finally {
-                fs.Close();
-            }
-        }
-    }
 
-    // 清空文件内容；打不开时静默放弃。
-    private static void TruncateFile(string file) {
-        FileStream fs = HttpClient.TryOpenFile(file, "wb");
-        if (fs != null) { fs.Close(); }
-    }
 
     // 当响应头声明分块传输编码（chunked transfer-encoding）时返回 true。
     // 调用者必须只传头部（"\r\n\r\n" 之前的字节）。

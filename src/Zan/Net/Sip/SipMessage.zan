@@ -507,12 +507,6 @@ public class SipMessage {
         return m;
     }
 
-    // 从 from 起第一个字节 c 的下标，不存在时返回 -1（memchr 加速）。
-    private static int FindChar(string s, int c, int from) {
-        if (s == null || from >= s.Length) { return -1; }
-        if (from < 0) { from = 0; }
-        return Buffer.IndexOf(s, from, s.Length - from, (byte)c);
-    }
 
     // 从 from 起第一个 CRLF 的下标，不存在时返回 -1（memchr 查找 CR）。
     private static int FindCrlfData(string data, Span<byte> db, int len, int from) {

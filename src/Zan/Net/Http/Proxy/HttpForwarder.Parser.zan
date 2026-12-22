@@ -136,20 +136,6 @@ public partial class HttpForwarder {
         return HttpForwarder.Lower(line.Substring(0, colon));
     }
 
-    // 头部行的字段值（两端空白已去除）。
-    private static string HeaderValueOfLine(string line) {
-        int n = line.Length;
-        int colon = HttpForwarder.FindCharRange(line, 0, n, 58);
-        if (colon < 0) { return ""; }
-        int a = colon + 1;
-        int b = n;
-        while (a < b && ((line[a] & 255) == 32 || (line[a] & 255) == 9)) { a = a + 1; }
-        while (b > a) {
-            int c = line[b - 1] & 255;
-            if (c == 32 || c == 9 || c == 13 || c == 10) { b = b - 1; } else { break; }
-        }
-        return a < b ? line.Substring(a, b - a) : "";
-    }
 
     // 头块中 `name`（小写）的值，缺失时为空串（零中间 List/行分配）。
     private static string HeaderValue(string head, string name) {
