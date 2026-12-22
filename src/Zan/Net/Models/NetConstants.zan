@@ -3,7 +3,7 @@ using System;
 namespace Zan.Net;
 
 // NetConstants.zan - 网络协议栈全局标准常量定义（消除代码中的裸数字与魔数）
-public static class NetConstants {
+internal static class NetConstants {
     // ---- 协议默认端口 ----
     public static const int PortHttp = 80;
     public static const int PortHttps = 443;

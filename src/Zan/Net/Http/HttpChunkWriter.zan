@@ -9,7 +9,7 @@ namespace Zan.Net.Http;
 // 服务端（HttpServer / HttpsServer）用它写分块响应，客户端侧的
 // 解码器按同一格式解析——帧格式只在这里定义一份，两边各写一套
 // 迟早会在"长度前缀是大写还是小写""结束块要不要带 trailer"上分叉。
-public class HttpChunkWriter {
+internal class HttpChunkWriter {
     // 块长度的十六进制文本（小写、不带 "0x" 前缀、无前导零）。
     // 长度是非负 int：单次栈/数组格式化，消除 byte[4]+ToHexString+Substring 三重分配。
     public static string HexLength(int len) {

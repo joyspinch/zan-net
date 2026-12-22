@@ -2,7 +2,7 @@ using System;
 
 namespace Zan.Net.Sockets;
 
-public class SocketAcceptCancellation {
+internal class SocketAcceptCancellation {
     public object sync;
     public nint socket;
     public CancellationToken cancellation;

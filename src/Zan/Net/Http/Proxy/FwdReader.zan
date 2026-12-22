@@ -4,7 +4,7 @@ using Zan.Net.Sockets;
 
 namespace Zan.Net.Http.Proxy;
 
-public class FwdReader : IDisposable {
+internal class FwdReader : IDisposable {
     public FwdChannel ch;
     public ByteBuffer buf;
     public byte[] recv;

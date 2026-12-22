@@ -3,7 +3,7 @@ using System.Collections.Generic;
 
 namespace Zan.Net.Http;
 
-public class HttpRoute {
+internal class HttpRoute {
     public string method;
     public string path;
     public string response;

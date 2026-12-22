@@ -4,7 +4,7 @@ using Zan.Net.Sockets;
 
 namespace Zan.Net.Http.Proxy;
 
-public class FwdPooledItem {
+internal class FwdPooledItem {
     public FwdChannel ch;
     public long expiry;
     public FwdPooledItem(FwdChannel ch, long expiry) {

@@ -2,7 +2,7 @@ using System;
 
 namespace Zan.Net.Sse;
 
-public class SseText {
+internal class SseText {
     // `needle` 在 `s` 中从 `from` 起（含）首次出现的位置，找不到返回 -1。
     // 混合策略：短尾（<256 字节）朴素扫——原生调用开销大于 SIMD 收益
     // （52 字节事件块实测纯 memchr 路径反而慢 9%）；长尾走

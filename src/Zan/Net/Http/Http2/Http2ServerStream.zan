@@ -3,7 +3,7 @@ using Zan.Net.Http;
 
 namespace Zan.Net.Http.Http2;
 
-public class Http2ServerStream {
+internal class Http2ServerStream {
     public int streamId;
     public HttpRequest request;
     public ByteBuffer bodyBuffer;
