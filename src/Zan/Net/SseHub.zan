@@ -134,10 +134,14 @@ public class SseHub : IDisposable {
 
     public void Clear() {
         this.DisableSharedBus();
-        if (this.sseLock != 0) {
-            Mutex.Lock(this.sseLock);
-            this.conns.Clear();
-            Mutex.Unlock(this.sseLock);
+        nint lk = this.sseLock;
+        if (lk != 0) {
+            Mutex.Lock(lk);
+            try {
+                this.conns.Clear();
+            } finally {
+                Mutex.Unlock(lk);
+            }
         }
     }
 }

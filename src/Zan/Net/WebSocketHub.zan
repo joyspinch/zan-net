@@ -209,15 +209,23 @@ public class WebSocketHub : IDisposable {
 
     public void Clear() {
         this.DisableSharedBus();
-        if (this.chanLock != 0) {
-            Mutex.Lock(this.chanLock);
-            this.channels.Clear();
-            Mutex.Unlock(this.chanLock);
+        nint cl = this.chanLock;
+        if (cl != 0) {
+            Mutex.Lock(cl);
+            try {
+                this.channels.Clear();
+            } finally {
+                Mutex.Unlock(cl);
+            }
         }
-        if (this.regLock != 0) {
-            Mutex.Lock(this.regLock);
-            this.conns.Clear();
-            Mutex.Unlock(this.regLock);
+        nint rl = this.regLock;
+        if (rl != 0) {
+            Mutex.Lock(rl);
+            try {
+                this.conns.Clear();
+            } finally {
+                Mutex.Unlock(rl);
+            }
         }
     }
 }

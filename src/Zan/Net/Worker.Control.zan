@@ -61,7 +61,8 @@ public partial class Worker {
 
     // 停机时删除控制端口记录文件。
     private static void ForgetControlPort() {
-        File.Delete(CtlPortFile());
+        string f = CtlPortFile();
+        if (File.Exists(f)) { File.Delete(f); }
     }
 
     private const long MaxCtlFileBytes = 4096L;

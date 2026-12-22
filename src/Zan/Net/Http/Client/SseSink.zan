@@ -68,28 +68,34 @@ public class SseSink {
             return;
         }
         Mutex.Lock(lk);
-        if (this.fp != null) { this.fp.Close(); this.fp = null; }
-        this.fp = newFp;
-        this.parts = new List<string>();
-        this.cut = 0;
-        this.attempt = "";
-        this.done = "";
-        this.total = 0;
-        this.aborted = false;
-        this.overflowed = false;
-        this.maxBytes = 0;
-        this.responseStatus = 0;
-        this.responseHeaders = "";
-        this.responseErrorBody = "";
-        Mutex.Unlock(lk);
+        try {
+            if (this.fp != null) { this.fp.Close(); this.fp = null; }
+            this.fp = newFp;
+            this.parts = new List<string>();
+            this.cut = 0;
+            this.attempt = "";
+            this.done = "";
+            this.total = 0;
+            this.aborted = false;
+            this.overflowed = false;
+            this.maxBytes = 0;
+            this.responseStatus = 0;
+            this.responseHeaders = "";
+            this.responseErrorBody = "";
+        } finally {
+            Mutex.Unlock(lk);
+        }
     }
 
     public void SetMaxBytes(int bytes) {
         nint lk = this.lockHandle;
         if (lk == 0) { return; }
         Mutex.Lock(lk);
-        this.maxBytes = bytes > 0 ? bytes : 0;
-        Mutex.Unlock(lk);
+        try {
+            this.maxBytes = bytes > 0 ? bytes : 0;
+        } finally {
+            Mutex.Unlock(lk);
+        }
     }
 
     public void Write(string piece) { this.TryWrite(piece); }
@@ -100,27 +106,30 @@ public class SseSink {
         if (lk == 0) { return false; }
         bool signal = false;
         bool overflow = false;
+        bool stopped = false;
         int limit = 0;
         Mutex.Lock(lk);
-        bool stopped = this.aborted || this.overflowed || this.attempt.Length > 0;
-        int maxCap = this.maxBytes > 0 ? this.maxBytes : 1073741824;
-        if (!stopped && this.total > maxCap - piece.Length) {
-            this.overflowed = true;
-            overflow = true;
-            limit = maxCap;
-        } else if (!stopped && this.path != "") {
-            if (this.fp != null) {
-                this.fp.WriteFrom((nint)piece, piece.Length);
+        try {
+            stopped = this.aborted || this.overflowed || this.attempt.Length > 0;
+            int maxCap = this.maxBytes > 0 ? this.maxBytes : 1073741824;
+            if (!stopped && this.total > maxCap - piece.Length) {
+                this.overflowed = true;
+                overflow = true;
+                limit = maxCap;
+            } else if (!stopped && this.path != "") {
+                if (this.fp != null) {
+                    this.fp.WriteFrom((nint)piece, piece.Length);
+                    this.total = this.total + piece.Length;
+                }
+                return true;
+            } else if (!stopped) {
+                this.parts.Add(piece);
                 this.total = this.total + piece.Length;
+                signal = true;
             }
+        } finally {
             Mutex.Unlock(lk);
-            return true;
-        } else if (!stopped) {
-            this.parts.Add(piece);
-            this.total = this.total + piece.Length;
-            signal = true;
         }
-        Mutex.Unlock(lk);
         if (overflow) {
             this.Finish("err: stream exceeds " + Convert.ToString(limit) + " bytes");
             return false;
@@ -132,13 +141,17 @@ public class SseSink {
     private void StopWith(bool isAbort, string marker) {
         nint lk = this.lockHandle;
         if (lk == 0) { return; }
+        bool already = false;
         Mutex.Lock(lk);
-        bool already = this.aborted || this.overflowed || this.attempt.Length > 0;
-        if (!already) {
-            if (isAbort) { this.aborted = true; }
-            else { this.overflowed = true; }
+        try {
+            already = this.aborted || this.overflowed || this.attempt.Length > 0;
+            if (!already) {
+                if (isAbort) { this.aborted = true; }
+                else { this.overflowed = true; }
+            }
+        } finally {
+            Mutex.Unlock(lk);
         }
-        Mutex.Unlock(lk);
         if (!already) { this.Finish(marker); }
     }
 

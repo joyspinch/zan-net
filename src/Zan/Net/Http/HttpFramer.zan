@@ -792,7 +792,7 @@ public class HttpFramer : IDisposable {
             completed = true;
         } finally {
             fs.Close();
-            if (!completed) {
+            if (!completed && File.Exists(filePath)) {
                 File.Delete(filePath);
             }
         }

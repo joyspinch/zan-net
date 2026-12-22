@@ -243,7 +243,8 @@ public class DownloadJob {
                 if (it.size > 0 && existingSize > it.size) {
                     // 本地残留文件超出预期长度，直接清理从头下载，避免触发 416 死循环。
                     File.Delete(it.localPath);
-                    File.Delete(it.ProgressFile());
+                    string pf0 = it.ProgressFile();
+                    if (File.Exists(pf0)) { File.Delete(pf0); }
                 } else if (it.sha1 != "" && (it.size <= 0 || existingSize == it.size)) {
                     job.SetStage(DownloadStage.Verify);
                     if (Sha1.VerifyFile(it.localPath, it.sha1)) {
@@ -251,7 +252,8 @@ public class DownloadJob {
                     } else if (it.size > 0 && existingSize == it.size) {
                         // 大小已满但校验不通过，说明本地归档损坏，清理后重下。
                         File.Delete(it.localPath);
-                        File.Delete(it.ProgressFile());
+                        string pf1 = it.ProgressFile();
+                        if (File.Exists(pf1)) { File.Delete(pf1); }
                     }
                     if (!verified) {
                         job.SetStage(DownloadStage.Download);
@@ -276,7 +278,8 @@ public class DownloadJob {
                     // 远端 416（本地偏移与远端不一致或 CDN 未返回 Content-Range）：
                     // 清掉本地残留文件后从字节 0 重试一次。
                     File.Delete(it.localPath);
-                    File.Delete(it.ProgressFile());
+                    string pf2 = it.ProgressFile();
+                    if (File.Exists(pf2)) { File.Delete(pf2); }
                     try {
                         n = await job.FetchAsync(it);
                     } catch (Exception ex2) {
@@ -305,8 +308,9 @@ public class DownloadJob {
                     job.SetStage(DownloadStage.Verify);
                     if (!Sha1.VerifyFile(it.localPath, it.sha1)) {
                         // 半截或损坏的文件留着只会让下一次续传接到坏字节上。
-                        File.Delete(it.localPath);
-                        File.Delete(it.ProgressFile());
+                        if (File.Exists(it.localPath)) { File.Delete(it.localPath); }
+                        string pf3 = it.ProgressFile();
+                        if (File.Exists(pf3)) { File.Delete(pf3); }
                         job.SetFail(it.name + " 校验失败（SHA-1 不符）");
                         job.Finish();
                         return;
@@ -331,7 +335,8 @@ public class DownloadJob {
             }
             // 条目彻底做完了，伴生进度文件没用了：留着就是在用户的目标
             // 目录里堆垃圾（取消/失败时要留着，续传还得靠它报进度）。
-            File.Delete(it.ProgressFile());
+            string pfDone = it.ProgressFile();
+            if (File.Exists(pfDone)) { File.Delete(pfDone); }
         }
         job.SetStage(DownloadStage.Done);
         job.Finish();
@@ -431,13 +436,15 @@ public class DownloadJob {
         if (DownloadJob.EndsWithAsciiIgnoreCase(it.localPath, ".tar.bz2")
             || DownloadJob.EndsWithAsciiIgnoreCase(it.localPath, ".tbz2")) {
             string tar = it.localPath + ".tar";
-            if (!BZip2.DecompressFile(it.localPath, tar)) {
-                File.Delete(tar);
-                return false;
+            try {
+                if (!BZip2.DecompressFile(it.localPath, tar)) {
+                    return false;
+                }
+                int n = Tar.ExtractFile(tar, dst);
+                return n > 0;
+            } finally {
+                if (File.Exists(tar)) { File.Delete(tar); }
             }
-            int n = Tar.ExtractFile(tar, dst);
-            File.Delete(tar);
-            return n > 0;
         }
         if (DownloadJob.EndsWithAsciiIgnoreCase(it.localPath, ".tar")) {
             return Tar.ExtractFile(it.localPath, dst) > 0;
