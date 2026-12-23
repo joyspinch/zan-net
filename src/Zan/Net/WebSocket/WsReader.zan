@@ -251,7 +251,7 @@ public class WsReader {
     }
 
     public WsFrame TakeFrame(int total) {
-        WsFrame frame = WsFrame.DecodeAt(this.buf, this.start, total);
+        WsFrame frame = WsFrame.DecodeAt(this.buf, this.len, this.start, total);
         this.Consume(total);
         return frame;
     }

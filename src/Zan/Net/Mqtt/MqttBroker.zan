@@ -24,6 +24,7 @@ public class MqttBroker : IDisposable {
     private object sessionLock;
     private object retainedLock;
     private object topicLock;
+    private object inflightLock;
 
     private int nextId;
     private int startedAt;
@@ -44,6 +45,7 @@ public class MqttBroker : IDisposable {
         this.sessionLock = new object();
         this.retainedLock = new object();
         this.topicLock = new object();
+        this.inflightLock = new object();
         this.wal = null;
         this.authHandler = null;
         this.messageHook = null;
@@ -91,42 +93,55 @@ public class MqttBroker : IDisposable {
     // 启动时自动从 WAL 文件重放并恢复所有保留消息和 QoS 1/2 飞行中未确认消息；
     // 后续保留消息变更与飞行中消息状态将追加到磁盘。
     public bool EnableWal(string walFilePath) {
-        this.wal = new MqttWal(walFilePath);
-        bool ok = this.wal.Recover(this.retainedMessages, this.inflightMessages);
-        this.retainedMap.Clear();
-        for (int i = 0; i < this.retainedMessages.Count; i = i + 1) {
-            MqttRetainedMessage r = this.retainedMessages[i];
-            this.retainedMap[r.topic] = r;
+        lock (this.retainedLock) {
+            lock (this.inflightLock) {
+                this.wal = new MqttWal(walFilePath);
+                bool ok = this.wal.Recover(this.retainedMessages, this.inflightMessages);
+                this.retainedMap.Clear();
+                for (int i = 0; i < this.retainedMessages.Count; i = i + 1) {
+                    MqttRetainedMessage r = this.retainedMessages[i];
+                    this.retainedMap[r.topic] = r;
+                }
+                return ok;
+            }
         }
-        return ok;
     }
 
     // 执行快照压缩收缩 WAL 文件尺寸。
     public void CheckpointWal() {
-        if (this.wal != null) {
-            this.wal.Checkpoint(this.retainedMessages, this.inflightMessages);
+        lock (this.retainedLock) {
+            lock (this.inflightLock) {
+                if (this.wal != null) {
+                    this.wal.Checkpoint(this.retainedMessages, this.inflightMessages);
+                }
+            }
         }
     }
 
     // 记录 QoS 1/2 待确认报文到飞行状态与 WAL。
     public void TrackInflight(string clientId, int packetId, int qos, string topic, string payload) {
         if (clientId == null || clientId.Length == 0) { return; }
-        if (this.wal != null) {
-            this.wal.LogInflightAdd(clientId, packetId, qos, topic, payload);
+        string safePayload = payload != null ? payload : "";
+        lock (this.inflightLock) {
+            if (this.wal != null) {
+                this.wal.LogInflightAdd(clientId, packetId, qos, topic, safePayload);
+            }
+            this.inflightMessages.Add(new MqttInflightMessage(clientId, packetId, qos, topic, safePayload, safePayload.Length));
         }
-        this.inflightMessages.Add(new MqttInflightMessage(clientId, packetId, qos, topic, payload, payload.Length));
     }
 
     // 确认消除已完成的 QoS 1/2 飞行中消息（收到 PUBACK 或 PUBCOMP）。
     public void AcknowledgeInflight(string clientId, int packetId) {
-        if (this.wal != null) {
-            this.wal.LogInflightAck(clientId, packetId);
-        }
-        for (int i = this.inflightMessages.Count - 1; i >= 0; i = i - 1) {
-            MqttInflightMessage m = this.inflightMessages[i];
-            if (m.clientId == clientId && m.packetId == packetId) {
-                this.inflightMessages.RemoveAt(i);
-                break;
+        lock (this.inflightLock) {
+            if (this.wal != null) {
+                this.wal.LogInflightAck(clientId, packetId);
+            }
+            for (int i = this.inflightMessages.Count - 1; i >= 0; i = i - 1) {
+                MqttInflightMessage m = this.inflightMessages[i];
+                if (m.clientId == clientId && m.packetId == packetId) {
+                    this.inflightMessages.RemoveAt(i);
+                    break;
+                }
             }
         }
     }
@@ -193,9 +208,11 @@ public class MqttBroker : IDisposable {
             this.retainedMessages.Clear();
             this.retainedMap.Clear();
         }
-        this.inflightMessages.Clear();
-        if (this.wal != null) {
-            this.wal.Flush();
+        lock (this.inflightLock) {
+            this.inflightMessages.Clear();
+            if (this.wal != null) {
+                this.wal.Flush();
+            }
         }
     }
 
@@ -208,7 +225,9 @@ public class MqttBroker : IDisposable {
     }
 
     // 当前连接的客户端数。
-    public int Count() { return this.sessions.Count; }
+    public int Count() {
+        lock (this.sessionLock) { return this.sessions.Count; }
+    }
 
     // ---- 主题匹配：带 + / # 通配符的过滤器 vs 具体主题 ----
 
@@ -471,24 +490,31 @@ public class MqttBroker : IDisposable {
 
     // 增强发布接口：支持指定 QoS 与 Retain 标记。
     public int Publish(string topic, string payload, int qos, bool retain) {
-        int payloadLen = payload.Length;
+        string safePayload = payload != null ? payload : "";
+        int payloadLen = safePayload.Length;
         this.msgsIn = this.msgsIn + 1;
         this.bytesIn = this.bytesIn + payloadLen;
-        this.Touch(topic, payload);
+        this.Touch(topic, safePayload);
         if (retain) {
-            this.SaveRetained(topic, payload, payloadLen, qos);
+            this.SaveRetained(topic, safePayload, payloadLen, qos);
         }
         if (this.messageHook != null) {
-            this.messageHook("", topic, payload, qos, retain);
+            this.messageHook("", topic, safePayload, qos, retain);
         }
-        if (this.sessions.Count == 0) { return 0; }
-        byte[] packet = BuildPublish(topic, payload, payloadLen);
+        List<MqttSession> snap = null;
+        lock (this.sessionLock) {
+            if (this.sessions.Count == 0) { return 0; }
+            snap = new List<MqttSession>();
+            snap.Reserve(this.sessions.Count);
+            for (int k = 0; k < this.sessions.Count; k = k + 1) {
+                snap.Add(this.sessions[k]);
+            }
+        }
+        byte[] packet = BuildPublish(topic, safePayload, payloadLen);
         int packetLen = this.PublishPacketLen(topic, payloadLen);
         int sent = 0;
-        int i = 0;
-        while (i < this.sessions.Count) {
-            MqttSession sess = this.sessions[i];
-            i = i + 1;
+        for (int i = 0; i < snap.Count; i = i + 1) {
+            MqttSession sess = snap[i];
             if (!sess.alive) { continue; }
             if (!this.Matches(sess, topic)) { continue; }
             int n = Socket.Send(sess.sock, packet, packetLen);
@@ -515,18 +541,26 @@ public class MqttBroker : IDisposable {
 
     // 按 MQTT 客户端 id 强制断开客户端。
     public bool Kick(string clientId) {
-        for (int i = 0; i < this.sessions.Count; i = i + 1) {
-            MqttSession sess = this.sessions[i];
-            if (sess.clientId == clientId) {
-                sess.alive = false;
-                // shutdown 而非 close：直接关闭描述符会让停靠在该
-                // 套接字上的属主协程永远无法恢复（见 Socket.ShutdownBoth
-                // 的说明）。属主协程在 EOF 后自行把会话从表里摘除
-                // 并关闭 fd。
-                Socket.ShutdownBoth(sess.sock);
-                this.sessions.RemoveAt(i);
-                return true;
+        nint targetSock = (nint)(-1);
+        bool found = false;
+        lock (this.sessionLock) {
+            for (int i = 0; i < this.sessions.Count; i = i + 1) {
+                MqttSession sess = this.sessions[i];
+                if (sess.clientId == clientId) {
+                    sess.alive = false;
+                    targetSock = sess.sock;
+                    this.sessions.RemoveAt(i);
+                    found = true;
+                    break;
+                }
             }
+        }
+        if (found) {
+            // shutdown 而非 close：直接关闭描述符会让停靠在该
+            // 套接字上的属主协程永远无法恢复（见 Socket.ShutdownBoth
+            // 的说明）。属主协程在 EOF 后自行关闭 fd。
+            Socket.ShutdownBoth(targetSock);
+            return true;
         }
         return false;
     }
@@ -534,8 +568,10 @@ public class MqttBroker : IDisposable {
     // 全部会话的订阅总数。
     public int SubsTotal() {
         int n = 0;
-        for (int i = 0; i < this.sessions.Count; i = i + 1) {
-            n = n + this.sessions[i].subscriptions.Count;
+        lock (this.sessionLock) {
+            for (int i = 0; i < this.sessions.Count; i = i + 1) {
+                n = n + this.sessions[i].subscriptions.Count;
+            }
         }
         return n;
     }
@@ -543,43 +579,47 @@ public class MqttBroker : IDisposable {
     // 已连接客户端列表的管理 JSON。
     public string ClientsJson() {
         JsonValue arr = JsonValue.NewArray();
-        for (int i = 0; i < this.sessions.Count; i = i + 1) {
-            MqttSession c = this.sessions[i];
-            JsonValue o = JsonValue.NewObject();
-            o.Put("id", JsonValue.NewInt((long)c.id));
-            o.Put("client_id", JsonValue.NewStr(c.clientId));
-            o.Put("addr", JsonValue.NewStr(c.addr));
-            o.Put("connected_at", JsonValue.NewInt((long)c.connectedAt));
-            o.Put("keepalive", JsonValue.NewInt((long)c.keepAlive));
-            o.Put("subs", JsonValue.NewInt((long)c.subscriptions.Count));
-            o.Put("msgs_in", JsonValue.NewInt((long)c.msgsIn));
-            o.Put("msgs_out", JsonValue.NewInt((long)c.msgsOut));
-            arr.items.Add(o);
+        lock (this.sessionLock) {
+            for (int i = 0; i < this.sessions.Count; i = i + 1) {
+                MqttSession c = this.sessions[i];
+                JsonValue o = JsonValue.NewObject();
+                o.Put("id", JsonValue.NewInt((long)c.id));
+                o.Put("client_id", JsonValue.NewStr(c.clientId));
+                o.Put("addr", JsonValue.NewStr(c.addr));
+                o.Put("connected_at", JsonValue.NewInt((long)c.connectedAt));
+                o.Put("keepalive", JsonValue.NewInt((long)c.keepAlive));
+                o.Put("subs", JsonValue.NewInt((long)c.subscriptions.Count));
+                o.Put("msgs_in", JsonValue.NewInt((long)c.msgsIn));
+                o.Put("msgs_out", JsonValue.NewInt((long)c.msgsOut));
+                arr.items.Add(o);
+            }
         }
         return arr.ToJson();
     }
 
     // 返回一个客户端及其订阅，未知时返回 ""。
     public string ClientDetailJson(string clientId) {
-        for (int i = 0; i < this.sessions.Count; i = i + 1) {
-            MqttSession c = this.sessions[i];
-            if (c.clientId == clientId) {
-                JsonValue o = JsonValue.NewObject();
-                o.Put("id", JsonValue.NewInt((long)c.id));
-                o.Put("client_id", JsonValue.NewStr(c.clientId));
-                o.Put("addr", JsonValue.NewStr(c.addr));
-                o.Put("connected_at", JsonValue.NewInt((long)c.connectedAt));
-                o.Put("msgs_in", JsonValue.NewInt((long)c.msgsIn));
-                o.Put("msgs_out", JsonValue.NewInt((long)c.msgsOut));
-                JsonValue subs = JsonValue.NewArray();
-                for (int j = 0; j < c.subscriptions.Count; j = j + 1) {
-                    JsonValue f = JsonValue.NewObject();
-                    f.Put("filter", JsonValue.NewStr(c.subscriptions[j].filter));
-                    f.Put("qos", JsonValue.NewInt((long)c.subscriptions[j].qos));
-                    subs.items.Add(f);
+        lock (this.sessionLock) {
+            for (int i = 0; i < this.sessions.Count; i = i + 1) {
+                MqttSession c = this.sessions[i];
+                if (c.clientId == clientId) {
+                    JsonValue o = JsonValue.NewObject();
+                    o.Put("id", JsonValue.NewInt((long)c.id));
+                    o.Put("client_id", JsonValue.NewStr(c.clientId));
+                    o.Put("addr", JsonValue.NewStr(c.addr));
+                    o.Put("connected_at", JsonValue.NewInt((long)c.connectedAt));
+                    o.Put("msgs_in", JsonValue.NewInt((long)c.msgsIn));
+                    o.Put("msgs_out", JsonValue.NewInt((long)c.msgsOut));
+                    JsonValue subs = JsonValue.NewArray();
+                    for (int j = 0; j < c.subscriptions.Count; j = j + 1) {
+                        JsonValue f = JsonValue.NewObject();
+                        f.Put("filter", JsonValue.NewStr(c.subscriptions[j].filter));
+                        f.Put("qos", JsonValue.NewInt((long)c.subscriptions[j].qos));
+                        subs.items.Add(f);
+                    }
+                    o.Put("subscriptions", subs);
+                    return o.ToJson();
                 }
-                o.Put("subscriptions", subs);
-                return o.ToJson();
             }
         }
         return "";
@@ -588,14 +628,16 @@ public class MqttBroker : IDisposable {
     // 全部订阅（按客户端平铺）的管理 JSON。
     public string SubscriptionsJson() {
         JsonValue arr = JsonValue.NewArray();
-        for (int i = 0; i < this.sessions.Count; i = i + 1) {
-            MqttSession c = this.sessions[i];
-            for (int j = 0; j < c.subscriptions.Count; j = j + 1) {
-                JsonValue o = JsonValue.NewObject();
-                o.Put("client_id", JsonValue.NewStr(c.clientId));
-                o.Put("filter", JsonValue.NewStr(c.subscriptions[j].filter));
-                o.Put("qos", JsonValue.NewInt((long)c.subscriptions[j].qos));
-                arr.items.Add(o);
+        lock (this.sessionLock) {
+            for (int i = 0; i < this.sessions.Count; i = i + 1) {
+                MqttSession c = this.sessions[i];
+                for (int j = 0; j < c.subscriptions.Count; j = j + 1) {
+                    JsonValue o = JsonValue.NewObject();
+                    o.Put("client_id", JsonValue.NewStr(c.clientId));
+                    o.Put("filter", JsonValue.NewStr(c.subscriptions[j].filter));
+                    o.Put("qos", JsonValue.NewInt((long)c.subscriptions[j].qos));
+                    arr.items.Add(o);
+                }
             }
         }
         return arr.ToJson();
@@ -604,13 +646,15 @@ public class MqttBroker : IDisposable {
     // 已见主题列表（名称/计数/最后负载）的管理 JSON。
     public string TopicsJson() {
         JsonValue arr = JsonValue.NewArray();
-        for (int i = 0; i < this.topics.Count; i = i + 1) {
-            MqttTopicStat t = this.topics[i];
-            JsonValue o = JsonValue.NewObject();
-            o.Put("topic", JsonValue.NewStr(t.name));
-            o.Put("messages", JsonValue.NewInt((long)t.messages));
-            o.Put("last", JsonValue.NewStr(t.lastPayload));
-            arr.items.Add(o);
+        lock (this.topicLock) {
+            for (int i = 0; i < this.topics.Count; i = i + 1) {
+                MqttTopicStat t = this.topics[i];
+                JsonValue o = JsonValue.NewObject();
+                o.Put("topic", JsonValue.NewStr(t.name));
+                o.Put("messages", JsonValue.NewInt((long)t.messages));
+                o.Put("last", JsonValue.NewStr(t.lastPayload));
+                arr.items.Add(o);
+            }
         }
         return arr.ToJson();
     }
@@ -618,12 +662,26 @@ public class MqttBroker : IDisposable {
     // broker 吞吐量快照。
     public string MetricsJson() {
         int uptime = MqttBroker.Now() - this.startedAt;
+        int clientsConnected = 0;
+        int clientsTotal = 0;
+        int subsCount = 0;
+        lock (this.sessionLock) {
+            clientsConnected = this.sessions.Count;
+            clientsTotal = this.totalConnections;
+            for (int i = 0; i < this.sessions.Count; i = i + 1) {
+                subsCount = subsCount + this.sessions[i].subscriptions.Count;
+            }
+        }
+        int topicsCount = 0;
+        lock (this.topicLock) {
+            topicsCount = this.topics.Count;
+        }
         JsonValue o = JsonValue.NewObject();
         o.Put("uptime_sec", JsonValue.NewInt((long)uptime));
-        o.Put("clients_connected", JsonValue.NewInt((long)this.sessions.Count));
-        o.Put("clients_total", JsonValue.NewInt((long)this.totalConnections));
-        o.Put("subscriptions", JsonValue.NewInt((long)this.SubsTotal()));
-        o.Put("topics", JsonValue.NewInt((long)this.topics.Count));
+        o.Put("clients_connected", JsonValue.NewInt((long)clientsConnected));
+        o.Put("clients_total", JsonValue.NewInt((long)clientsTotal));
+        o.Put("subscriptions", JsonValue.NewInt((long)subsCount));
+        o.Put("topics", JsonValue.NewInt((long)topicsCount));
         o.Put("messages_in", JsonValue.NewInt((long)this.msgsIn));
         o.Put("messages_out", JsonValue.NewInt((long)this.msgsOut));
         o.Put("bytes_in", JsonValue.NewInt((long)this.bytesIn));
@@ -634,14 +692,16 @@ public class MqttBroker : IDisposable {
     // 全部保留消息的管理 JSON。
     public string RetainedJson() {
         JsonValue arr = JsonValue.NewArray();
-        for (int i = 0; i < this.retainedMessages.Count; i = i + 1) {
-            MqttRetainedMessage r = this.retainedMessages[i];
-            JsonValue o = JsonValue.NewObject();
-            o.Put("topic", JsonValue.NewStr(r.topic));
-            o.Put("payload", JsonValue.NewStr(r.payload));
-            o.Put("len", JsonValue.NewInt((long)r.payloadLen));
-            o.Put("qos", JsonValue.NewInt((long)r.qos));
-            arr.items.Add(o);
+        lock (this.retainedLock) {
+            for (int i = 0; i < this.retainedMessages.Count; i = i + 1) {
+                MqttRetainedMessage r = this.retainedMessages[i];
+                JsonValue o = JsonValue.NewObject();
+                o.Put("topic", JsonValue.NewStr(r.topic));
+                o.Put("payload", JsonValue.NewStr(r.payload));
+                o.Put("len", JsonValue.NewInt((long)r.payloadLen));
+                o.Put("qos", JsonValue.NewInt((long)r.qos));
+                arr.items.Add(o);
+            }
         }
         return arr.ToJson();
     }
@@ -649,28 +709,30 @@ public class MqttBroker : IDisposable {
     // 清除指定主题的保留消息；topic 为空时清除所有。
     public bool ClearRetained(string topic) {
         bool cleared = false;
-        if (topic == null || topic.Length == 0) {
-            if (this.retainedMessages.Count > 0) {
-                cleared = true;
-                if (this.wal != null) {
-                    for (int i = 0; i < this.retainedMessages.Count; i = i + 1) {
-                        this.wal.LogRetainDelete(this.retainedMessages[i].topic);
+        lock (this.retainedLock) {
+            if (topic == null || topic.Length == 0) {
+                if (this.retainedMessages.Count > 0) {
+                    cleared = true;
+                    if (this.wal != null) {
+                        for (int i = 0; i < this.retainedMessages.Count; i = i + 1) {
+                            this.wal.LogRetainDelete(this.retainedMessages[i].topic);
+                        }
                     }
+                    this.retainedMessages.Clear();
+                    this.retainedMap.Clear();
                 }
-                this.retainedMessages.Clear();
-                this.retainedMap.Clear();
+                return cleared;
             }
-            return cleared;
-        }
-        this.retainedMap.Remove(topic);
-        for (int i = this.retainedMessages.Count - 1; i >= 0; i = i - 1) {
-            if (this.retainedMessages[i].topic == topic) {
-                this.retainedMessages.RemoveAt(i);
-                if (this.wal != null) {
-                    this.wal.LogRetainDelete(topic);
+            this.retainedMap.Remove(topic);
+            for (int i = this.retainedMessages.Count - 1; i >= 0; i = i - 1) {
+                if (this.retainedMessages[i].topic == topic) {
+                    this.retainedMessages.RemoveAt(i);
+                    if (this.wal != null) {
+                        this.wal.LogRetainDelete(topic);
+                    }
+                    cleared = true;
+                    break;
                 }
-                cleared = true;
-                break;
             }
         }
         return cleared;
@@ -954,22 +1016,29 @@ public class MqttBroker : IDisposable {
             suback[ackOffset + g] = (byte)grantedQos[g];
         }
         int _s = await Socket.SendAsync(sock, suback, ackLen);
-        if (newlySubscribedFilters.Count > 0 && this.retainedMessages.Count > 0) {
-            List<MqttRetainedMessage> toSend = new List<MqttRetainedMessage>();
-            for (int sf = 0; sf < newlySubscribedFilters.Count; sf = sf + 1) {
-                string nFilter = newlySubscribedFilters[sf];
-                for (int rm = 0; rm < this.retainedMessages.Count; rm = rm + 1) {
-                    MqttRetainedMessage msg = this.retainedMessages[rm];
-                    if (MqttBroker.TopicMatches(nFilter, msg.topic)) {
-                        toSend.Add(msg);
+        if (newlySubscribedFilters.Count > 0) {
+            List<MqttRetainedMessage> toSend = null;
+            lock (this.retainedLock) {
+                if (this.retainedMessages.Count > 0) {
+                    toSend = new List<MqttRetainedMessage>();
+                    for (int sf = 0; sf < newlySubscribedFilters.Count; sf = sf + 1) {
+                        string nFilter = newlySubscribedFilters[sf];
+                        for (int rm = 0; rm < this.retainedMessages.Count; rm = rm + 1) {
+                            MqttRetainedMessage msg = this.retainedMessages[rm];
+                            if (MqttBroker.TopicMatches(nFilter, msg.topic)) {
+                                toSend.Add(msg);
+                            }
+                        }
                     }
                 }
             }
-            for (int k = 0; k < toSend.Count; k = k + 1) {
-                MqttRetainedMessage msg = toSend[k];
-                byte[] rpkt = MqttBroker.BuildPublishRetain(msg.topic, msg.payload, msg.payloadLen);
-                int rpktLen = this.PublishPacketLen(msg.topic, msg.payloadLen);
-                int _sent = await Socket.SendAsync(sess.sock, rpkt, rpktLen);
+            if (toSend != null) {
+                for (int k = 0; k < toSend.Count; k = k + 1) {
+                    MqttRetainedMessage msg = toSend[k];
+                    byte[] rpkt = MqttBroker.BuildPublishRetain(msg.topic, msg.payload, msg.payloadLen);
+                    int rpktLen = this.PublishPacketLen(msg.topic, msg.payloadLen);
+                    int _sent = await Socket.SendAsync(sess.sock, rpkt, rpktLen);
+                }
             }
         }
         return true;

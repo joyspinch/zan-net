@@ -221,10 +221,15 @@ public class WsFrame {
         return buf;
     }
 
-    // 严禁拿 data.Length（strlen）当边界：帧字节可含 NUL（如 continuation opcode=0），一律以 frameLen 判界。
-    public static WsFrame DecodeAt(string data, int offset0, int frameLen) {
+    // 二进制帧缓冲安全解码：直接按 byte[] 与显式有效长度 dataLen 判界，杜绝 byte[] 退化 string 触发 strlen 截断或越界读。
+    public static WsFrame DecodeAt(byte[] data, int offset0, int frameLen) {
+        return WsFrame.DecodeAt(data, data != null ? data.Length : 0, offset0, frameLen);
+    }
+
+    public static WsFrame DecodeAt(byte[] data, int dataLen, int offset0, int frameLen) {
         WsFrame f = new WsFrame();
-        if (data == null || offset0 < 0 || frameLen < 2 || offset0 > data.Length - frameLen) {
+        if (data == null || dataLen < 0 || dataLen > data.Length || offset0 < 0 || frameLen < 2
+            || offset0 > dataLen || frameLen > dataLen - offset0) {
             f.opcode = WsOpcode.Close;
             f.protocolError = true;
             return f;
@@ -251,12 +256,12 @@ public class WsFrame {
         }
         int offset = offset0 + 2;
         if (payloadLen == 126) {
-            if (offset0 + 4 > dataEnd) { f.opcode = WsOpcode.Close; f.protocolError = true; return f; }
+            if (4 > dataEnd - offset0) { f.opcode = WsOpcode.Close; f.protocolError = true; return f; }
             payloadLen = ((data[offset0 + 2] & 255) << 8) + (data[offset0 + 3] & 255);
             if (payloadLen < 126) { f.opcode = WsOpcode.Close; f.protocolError = true; return f; }
             offset = offset0 + 4;
         } else if (payloadLen == 127) {
-            if (offset0 + 10 > dataEnd) { f.opcode = WsOpcode.Close; f.protocolError = true; return f; }
+            if (10 > dataEnd - offset0) { f.opcode = WsOpcode.Close; f.protocolError = true; return f; }
             if ((data[offset0 + 2] & 255) != 0 || (data[offset0 + 3] & 255) != 0
                 || (data[offset0 + 4] & 255) != 0 || (data[offset0 + 5] & 255) != 0
                 || (data[offset0 + 6] & 128) != 0) {
@@ -270,7 +275,86 @@ public class WsFrame {
             offset = offset0 + 10;
         }
 
-        if (f.masked && offset + 4 > dataEnd) { f.opcode = WsOpcode.Close; f.protocolError = true; return f; }
+        if (f.masked && 4 > dataEnd - offset) { f.opcode = WsOpcode.Close; f.protocolError = true; return f; }
+        f.payloadLen = payloadLen;
+
+        int avail = dataEnd - offset - (f.masked ? 4 : 0);
+        if (avail < payloadLen) {
+            f.protocolError = true;
+        }
+        int copyLen = payloadLen < avail ? payloadLen : avail;
+        if (copyLen < 0) { copyLen = 0; }
+
+        byte[] payload = new byte[copyLen + 1];
+        if (f.masked) {
+            long m0 = (long)(data[offset] & 255);
+            long m1 = (long)(data[offset + 1] & 255);
+            long m2 = (long)(data[offset + 2] & 255);
+            long m3 = (long)(data[offset + 3] & 255);
+            offset = offset + 4;
+            if (copyLen > 0) {
+                Buffer.BlockCopy(data, offset, payload, 0, copyLen);
+                WsFrame.XorMask(payload, 0, copyLen, m0, m1, m2, m3);
+            }
+        } else if (copyLen > 0) {
+            Buffer.BlockCopy(data, offset, payload, 0, copyLen);
+        }
+        f.payloadBytes = payload;
+        f.payloadOffset = 0;
+        f.payload = copyLen > 0 ? payload.ToStr(0, copyLen) : "";
+        return f;
+    }
+
+    // 兼容已物化二进制安全 string（如 byte[].ToStr(0, len)）的解码入口。
+    public static WsFrame DecodeAt(string data, int offset0, int frameLen) {
+        WsFrame f = new WsFrame();
+        if (data == null || offset0 < 0 || frameLen < 2 || offset0 > data.Length || frameLen > data.Length - offset0) {
+            f.opcode = WsOpcode.Close;
+            f.protocolError = true;
+            return f;
+        }
+        int dataEnd = offset0 + frameLen;
+
+        int byte0 = data[offset0] & 255;
+        int byte1 = data[offset0 + 1] & 255;
+        f.fin = (byte0 & 128) != 0;
+        f.rsv = byte0 & 112;
+        f.opcode = byte0 & 15;
+        f.masked = (byte1 & 128) != 0;
+
+        if (f.rsv != 0 || (f.opcode >= 3 && f.opcode <= 7) || (f.opcode >= 11 && f.opcode <= 15)) {
+            f.opcode = WsOpcode.Close;
+            f.protocolError = true;
+            return f;
+        }
+        int payloadLen = byte1 & 127;
+        if (f.opcode >= 8 && (!f.fin || payloadLen > 125)) {
+            f.opcode = WsOpcode.Close;
+            f.protocolError = true;
+            return f;
+        }
+        int offset = offset0 + 2;
+        if (payloadLen == 126) {
+            if (4 > dataEnd - offset0) { f.opcode = WsOpcode.Close; f.protocolError = true; return f; }
+            payloadLen = ((data[offset0 + 2] & 255) << 8) + (data[offset0 + 3] & 255);
+            if (payloadLen < 126) { f.opcode = WsOpcode.Close; f.protocolError = true; return f; }
+            offset = offset0 + 4;
+        } else if (payloadLen == 127) {
+            if (10 > dataEnd - offset0) { f.opcode = WsOpcode.Close; f.protocolError = true; return f; }
+            if ((data[offset0 + 2] & 255) != 0 || (data[offset0 + 3] & 255) != 0
+                || (data[offset0 + 4] & 255) != 0 || (data[offset0 + 5] & 255) != 0
+                || (data[offset0 + 6] & 128) != 0) {
+                f.opcode = WsOpcode.Close;
+                f.protocolError = true;
+                return f;
+            }
+            payloadLen = ((data[offset0 + 6] & 255) << 24) + ((data[offset0 + 7] & 255) << 16)
+                + ((data[offset0 + 8] & 255) << 8) + (data[offset0 + 9] & 255);
+            if (payloadLen < 65536) { f.opcode = WsOpcode.Close; f.protocolError = true; return f; }
+            offset = offset0 + 10;
+        }
+
+        if (f.masked && 4 > dataEnd - offset) { f.opcode = WsOpcode.Close; f.protocolError = true; return f; }
         f.payloadLen = payloadLen;
 
         int avail = dataEnd - offset - (f.masked ? 4 : 0);
@@ -291,7 +375,9 @@ public class WsFrame {
                 Buffer.CopyString(data, offset, payload, 0, copyLen);
                 WsFrame.XorMask(payload, 0, copyLen, m0, m1, m2, m3);
             }
-            f.payload = payload.ToStr(0, copyLen);
+            f.payloadBytes = payload;
+            f.payloadOffset = 0;
+            f.payload = copyLen > 0 ? payload.ToStr(0, copyLen) : "";
         } else {
             f.payload = data.Substring(offset, copyLen);
         }

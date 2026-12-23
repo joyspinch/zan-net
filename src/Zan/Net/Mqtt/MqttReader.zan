@@ -49,11 +49,23 @@ public class MqttReader {
         this.start = 0;
     }
 
+    public void SetMaxPacketLen(int max) {
+        this.maxPacketLen = max;
+    }
+
+    public int MaxPacketLen() {
+        return this.maxPacketLen;
+    }
+
     public void Ensure(int need) {
+        long limit = (long)this.maxPacketLen + 65536L;
+        if (this.maxPacketLen < 0 || limit > 1073741824L || need < 0 || (long)need > limit) {
+            throw new ArgumentException("MQTT reader buffer limit exceeded");
+        }
         if (need <= this.cap) { return; }
-        int maxCap = this.maxPacketLen + 65536;
-        if (need > maxCap) { need = maxCap; }
+        int maxCap = (int)limit;
         int nc = this.cap * 2;
+        if (nc < 16384) { nc = 16384; }
         if (nc > 1073741824) { nc = 1073741824; }
         while (nc < need && nc < 1073741824) {
             if (nc > 536870912) { nc = 1073741824; break; }
@@ -71,19 +83,33 @@ public class MqttReader {
 
     public async int FillMore() {
         this.Compact();
+        long limit = (long)this.maxPacketLen + 65536L;
+        if (this.maxPacketLen < 0 || limit > 1073741824L) {
+            return -1;
+        }
+        long room = limit - (long)this.len;
+        if (room <= 0L) {
+            return -1;
+        }
+        int readCap = room < 16384L ? (int)room : 16384;
         int space = this.cap - this.len;
-        if (space < 4096) {
-            this.Ensure(this.cap * 2);
-            space = this.cap - this.len;
+        if (space < readCap) {
+            int target = this.cap * 2;
+            if (target < this.len + readCap) { target = this.len + readCap; }
+            if ((long)target > limit) { target = (int)limit; }
+            this.Ensure(target);
         }
         int n = 0;
         if (this.tls != null) {
-            n = await this.tls.RecvBytesAsync(this.tmp, 0, 16384);
+            n = await this.tls.RecvBytesAsync(this.tmp, 0, readCap);
         } else {
-            n = await Socket.RecvOv(this.sock, this.tmp, 16384);
+            n = await Socket.RecvOv(this.sock, this.tmp, readCap);
         }
         if (n <= 0) {
             return n;
+        }
+        if (n > readCap) {
+            return -1;
         }
         this.Ensure(this.len + n);
         Buffer.BlockCopy(this.tmp, 0, this.buf, this.len, n);
@@ -124,10 +150,10 @@ public class MqttReader {
             return -1;
         }
         int headerLen = idx;
-        int total = headerLen + remainLen;
-        if (total > this.maxPacketLen) {
+        if (remainLen < 0 || this.maxPacketLen < headerLen || remainLen > this.maxPacketLen - headerLen) {
             return -3;
         }
+        int total = headerLen + remainLen;
         if (avail < total) {
             return -1;
         }

@@ -50,7 +50,7 @@ public class TlsRecord {
 
     // 构造明文 TLS 记录包（用于握手未加密阶段）。
     public static byte[] FormatPlaintext(int contentType, int version, byte[] data, int offset, int len) {
-        if (data == null || offset < 0 || len < 0 || offset + len > data.Length) { return null; }
+        if (data == null || offset < 0 || len < 0 || len > 65535 || offset > data.Length || len > data.Length - offset) { return null; }
         byte[] record = new byte[5 + len];
         record[0] = (byte)(contentType & 255);
         record[1] = (byte)((version >> 8) & 255);
