@@ -89,7 +89,7 @@ public class RtpPacket {
 
     // 从缓冲区解码 RTP 包（RFC 3550 规范）。
     public static RtpPacket Decode(byte[] buf, int offset, int length) {
-        if (buf == null || offset < 0 || length < 12 || offset + length > buf.Length) { return null; }
+        if (buf == null || offset < 0 || length < 12 || offset > buf.Length || length > buf.Length - offset) { return null; }
         int b0 = buf[offset] & 255;
         int version = (b0 >> 6) & 3;
         if (version != 2) { return null; } // 仅支持 RTP v2
@@ -101,7 +101,7 @@ public class RtpPacket {
         // RFC 3550 §5.3.1: X bit (0x10) indicates a variable-length header extension.
         bool hasExt = (b0 & 16) != 0;
         if (hasExt) {
-            if (headerLen + 4 > length) { return null; }
+            if (4 > length - headerLen) { return null; }
             int extWords = ((buf[offset + headerLen + 2] & 255) << 8)
                          | (buf[offset + headerLen + 3] & 255);
             int extBytes = 4 + extWords * 4;
@@ -114,7 +114,7 @@ public class RtpPacket {
         if (hasPadding) {
             if (length <= headerLen) { return null; }
             padLen = buf[offset + length - 1] & 255;
-            if (headerLen + padLen > length) { return null; }
+            if (padLen > length - headerLen) { return null; }
         }
 
         int b1 = buf[offset + 1] & 255;
