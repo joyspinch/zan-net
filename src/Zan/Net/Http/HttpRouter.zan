@@ -42,8 +42,9 @@ public class HttpRouter {
     }
 
     private void RebuildIndex(int minBuckets) {
-        int cap = 16;
-        while (cap < minBuckets) { cap = cap << 1; }
+        long capL = 16L;
+        while (capL < (long)minBuckets && capL < 1073741824L) { capL = capL << 1; }
+        int cap = (int)capL;
         int[] heads = new int[cap];
         int[] tails = new int[cap];
         for (int i = 0; i < cap; i = i + 1) {
