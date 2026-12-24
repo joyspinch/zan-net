@@ -20,8 +20,13 @@ public class WsWriter {
     // 扩展输出缓冲到至少 need 字节。
     public void Ensure(int need) {
         if (need <= this.cap) { return; }
-        int nc = this.cap * 2;
-        while (nc < need) { nc = nc * 2; }
+        long needL = (long)need;
+        if (needL > 2147483646L) { throw new ArgumentException("WsWriter buffer size overflow"); }
+        long ncL = (long)this.cap * 2L;
+        if (ncL < 65536L) { ncL = 65536L; }
+        while (ncL < needL) { ncL = ncL * 2L; }
+        if (ncL > 2147483646L) { ncL = needL; }
+        int nc = (int)ncL;
         byte[] nb = new byte[nc + 1];
         if (this.len > 0) {
             Buffer.BlockCopy(this.buf, 0, nb, 0, this.len);

@@ -297,8 +297,12 @@ public class Pop3Client : IDisposable {
             this.inhead = 0;
         }
         if (this.incap - this.intail >= need) { return; }
-        int ncap = this.incap > 0 ? this.incap * 2 : 16384;
-        while (ncap - this.intail < need) { ncap = ncap * 2; }
+        long targetL = (long)this.intail + (long)need;
+        if (targetL > 2147483646L) { throw new InvalidOperationException("Pop3Client buffer size overflow"); }
+        long ncapL = this.incap > 0 ? (long)this.incap * 2L : 16384L;
+        while (ncapL < targetL) { ncapL = ncapL * 2L; }
+        if (ncapL > 2147483646L) { ncapL = targetL; }
+        int ncap = (int)ncapL;
         byte[] nb = new byte[ncap + 1];
         if (this.intail > 0) {
             Buffer.BlockCopy(this.inbuf, 0, nb, 0, this.intail);
