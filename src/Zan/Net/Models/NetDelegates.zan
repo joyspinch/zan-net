@@ -1,3 +1,4 @@
+using Zan.Net.Http;
 using Zan.Net.Sse;
 
 namespace Zan.Net;
@@ -25,3 +26,7 @@ public async delegate void ShutdownHook();
 // （原 Worker.zan 顶层委托——签名引用 SseConnection，随 SSE 分片外迁，
 // 否则核心文件会把 SSE 家族拖进一切 Worker 程序。）
 public async delegate void SseSubscriberHandler(SseConnection conn);
+
+// SSE 握手前置鉴权回调（在发送 200 OK 前执行）：返回 0 或 200 表示放行；
+// 返回其它 HTTP 状态码（如 401/403）则直接拒连并关闭套接字。
+public delegate int SseAuthorizeHandler(HttpRequest req);

@@ -14,6 +14,10 @@ namespace Zan.Net;
 public class WorkerSse {
     // SSE 订阅者握手完成后调用；应用持有 SseConnection 主动推事件。
     public static SseSubscriberHandler onSseSubscriber;
+    // SSE 握手前置鉴权回调（发送 200 OK 前调用）：返回 0 或 200 放行，否则返回对应 HTTP 状态码并断连。
+    public static SseAuthorizeHandler onSseAuthorize;
+    // 可选 CORS 允许源（默认空，不下发 Access-Control-Allow-Origin，避免通配符 * 暴露凭据流）。
+    public static string corsAllowOrigin = "";
 
     // ---- 面向对象 SseHub 服务委托 ----
     public static SseHub defaultHub = new SseHub();
@@ -47,6 +51,8 @@ public class WorkerSse {
     public static void Uninstall() {
         Worker.sseEntry = null;
         WorkerSse.onSseSubscriber = null;
+        WorkerSse.onSseAuthorize = null;
+        WorkerSse.corsAllowOrigin = "";
         WorkerSse.defaultHub.Clear();
     }
 
@@ -82,9 +88,29 @@ public class WorkerSse {
         await WorkerSse.defaultHub.BroadcastLocal(channel, payload);
     }
 
-    // SSE 订阅：读取 GET 请求头后回 200 text/event-stream（带 no-cache 与
-    // CORS 通配头），把连接包成 SseConnection 交给 onSseSubscriber（未设
-    // 回调时立即关闭）；此后连接由应用持有。请求头读取与 HTTP 路径
+    private static string SseStatusReason(int code) {
+        if (code == 400) { return "Bad Request"; }
+        if (code == 401) { return "Unauthorized"; }
+        if (code == 403) { return "Forbidden"; }
+        if (code == 404) { return "Not Found"; }
+        if (code == 429) { return "Too Many Requests"; }
+        if (code == 500) { return "Internal Server Error"; }
+        if (code == 503) { return "Service Unavailable"; }
+        return "Forbidden";
+    }
+
+    private static bool IsSafeHeaderValue(string v) {
+        if (v == null || v.Length == 0) { return false; }
+        for (int i = 0; i < v.Length; i = i + 1) {
+            int ch = v[i];
+            if (ch == 13 || ch == 10 || ch == 0) { return false; }
+        }
+        return true;
+    }
+
+    // SSE 订阅：读取 GET 请求头后（若设置 onSseAuthorize 则先鉴权）回 200 text/event-stream
+    // （默认不发通配 CORS 头，按需配置 corsAllowOrigin），把连接包成 SseConnection 交给
+    // onSseSubscriber（未设回调时立即关闭）；此后连接由应用持有。请求头读取与 HTTP 路径
     // 一样武装 requestTimeout（慢速滴字客户端不能永久钉住连接），
     // 清理在 finally 中执行——无论是读头中断、慢速超时还是 onSseSubscriber 抛出，DropConn 都绝不能丢。
     public static async void HandleSse(Worker w, nint clientSock) {
@@ -120,11 +146,35 @@ public class WorkerSse {
             HttpRequest head = HttpRequest.Parse(req);
             if (head.path.Length > 0) { path = head.path; }
 
+            if (WorkerSse.onSseAuthorize != null) {
+                int authStatus = 200;
+                try {
+                    authStatus = WorkerSse.onSseAuthorize(head);
+                } catch (Exception failure) {
+                    w.NoteCallbackFailure("onSseAuthorize", failure);
+                    authStatus = 500;
+                } catch {
+                    w.NoteCallbackFailure("onSseAuthorize");
+                    authStatus = 500;
+                }
+                if (authStatus != 0 && authStatus != 200) {
+                    int rejCode = (authStatus >= 400 && authStatus <= 599) ? authStatus : 403;
+                    string rejResp = "HTTP/1.1 " + Convert.ToString(rejCode) + " " + WorkerSse.SseStatusReason(rejCode)
+                        + "\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+                    int _rej = await client.SendAsync(rejResp);
+                    client.Close();
+                    return;
+                }
+            }
+
+            string corsLine = WorkerSse.IsSafeHeaderValue(WorkerSse.corsAllowOrigin)
+                ? ("Access-Control-Allow-Origin: " + WorkerSse.corsAllowOrigin + "\r\n")
+                : "";
             int _n = await client.SendAsync("HTTP/1.1 200 OK\r\n"
                 + "Content-Type: text/event-stream\r\n"
                 + "Cache-Control: no-cache\r\n"
                 + "Connection: keep-alive\r\n"
-                + "Access-Control-Allow-Origin: *\r\n"
+                + corsLine
                 + "\r\n");
 
             Worker.BumpStat();
