@@ -249,8 +249,8 @@ public partial class HttpForwarder {
         return true;
     }
 
-    private static List<string> CollectConnectionTokens(List<string> lines) {
-        List<string> tokens = new List<string>();
+    private static HashSet<string> CollectConnectionTokens(List<string> lines) {
+        HashSet<string> tokens = new HashSet<string>();
         for (int i = 1; i < lines.Count; i = i + 1) {
             string line = lines[i];
             int n = line.Length;
@@ -269,8 +269,7 @@ public partial class HttpForwarder {
                 while (a < b && ((line[a] & 255) == 32 || (line[a] & 255) == 9)) { a = a + 1; }
                 while (b > a && ((line[b - 1] & 255) == 32 || (line[b - 1] & 255) == 9)) { b = b - 1; }
                 if (a < b) {
-                    string tok = HttpForwarder.Lower(line.Substring(a, b - a));
-                    if (!tokens.Contains(tok)) { tokens.Add(tok); }
+                    tokens.Add(HttpForwarder.Lower(line.Substring(a, b - a)));
                 }
                 p = q + 1;
             }
