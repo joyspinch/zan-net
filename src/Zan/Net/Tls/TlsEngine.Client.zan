@@ -41,17 +41,16 @@ public partial class TlsEngine {
                 this.Fail("ServerHello extensions 长度不匹配"); return -1;
             }
             int extEnd = r.Offset() + extTotal;
-            List<int> seenExtensions = new List<int>();
+            HashSet<int> seenExtensions = new HashSet<int>();
             while (r.Offset() < extEnd) {
                 if (extEnd - r.Offset() < 4) {
                     this.Fail("ServerHello extension 截断"); return -1;
                 }
                 int extType = r.ReadU16();
                 int extLen = r.ReadU16();
-                if (extLen > extEnd - r.Offset() || seenExtensions.Contains(extType)) {
+                if (extLen > extEnd - r.Offset() || !seenExtensions.Add(extType)) {
                     this.Fail("ServerHello extension 长度或重复非法"); return -1;
                 }
-                seenExtensions.Add(extType);
                 if (extType == 43) {  // supported_versions (0x002b)
                     if (extLen != 2) {
                         this.Fail("ServerHello supported_versions 非法"); return -1;
@@ -490,16 +489,15 @@ public partial class TlsEngine {
         if (extTotal < 0 || extTotal != r.Remaining()) {
             this.Fail("TLS 1.3 CertificateRequest 扩展长度不匹配"); return -1;
         }
-        List<int> seen = new List<int>();
+        HashSet<int> seen = new HashSet<int>();
         bool hasSigAlgs = false;
         while (r.Remaining() > 0) {
             if (!r.Has(4)) { this.Fail("TLS 1.3 CertificateRequest 扩展截断"); return -1; }
             int kind = r.ReadU16();
             int size = r.ReadU16();
-            if (!r.Has(size) || seen.Contains(kind)) {
+            if (!r.Has(size) || !seen.Add(kind)) {
                 this.Fail("TLS 1.3 CertificateRequest 扩展非法或重复"); return -1;
             }
-            seen.Add(kind);
             if (kind == 13) {
                 if (size < 4 || (size & 1) != 0) { this.Fail("CertificateRequest signature_algorithms 非法"); return -1; }
                 int listLen = r.ReadU16();

@@ -82,7 +82,7 @@ public partial class TlsEngine {
         bool sig12Ec = false;
         bool groupX25519 = false;
         byte[] clientShare = null;
-        List<int> seenExtensions = new List<int>();
+        HashSet<int> seenExtensions = new HashSet<int>();
         if (r.Remaining() > 0) {
             if (!r.Has(2)) { this.Fail("ClientHello extensions 长度非法"); return -1; }
             int extTotal = r.ReadU16();
@@ -92,8 +92,7 @@ public partial class TlsEngine {
                 int extType = r.ReadU16();
                 int extLen = r.ReadU16();
                 if (!r.Has(extLen)) { this.Fail("ClientHello extension 长度非法"); return -1; }
-                if (seenExtensions.Contains(extType)) { this.Fail("ClientHello extension 重复"); return -1; }
-                seenExtensions.Add(extType);
+                if (!seenExtensions.Add(extType)) { this.Fail("ClientHello extension 重复"); return -1; }
                 int extEnd = r.Offset() + extLen;
                 if (extType == 43) {  // supported_versions
                     if (hasVersions || extLen < 3) { this.Fail("supported_versions 非法"); return -1; }

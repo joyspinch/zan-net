@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Platform;
 using Zan.Security.Cryptography;
 
@@ -592,12 +593,12 @@ public partial class TlsEngine {
             if (extensions.ReadU16() != extensions.Remaining()) {
                 this.Fail("EncryptedExtensions 长度不匹配"); return -1;
             }
-            List<int> seen = new List<int>();
+            HashSet<int> seen = new HashSet<int>();
             while (extensions.Remaining() > 0) {
                 if (!extensions.Has(4)) { this.Fail("EncryptedExtensions 截断"); return -1; }
                 int kind = extensions.ReadU16();
                 int size = extensions.ReadU16();
-                if (!extensions.Has(size) || seen.Contains(kind)) {
+                if (!extensions.Has(size) || !seen.Add(kind)) {
                     this.Fail("EncryptedExtensions 无效或重复的扩展"); return -1;
                 }
                 if (kind == 0) {
@@ -641,7 +642,6 @@ public partial class TlsEngine {
                 } else {
                     this.Fail("EncryptedExtensions 含未支持扩展: " + kind); return -1;
                 }
-                seen.Add(kind);
             }
             this.receivedEncryptedExtensions = true;
             this.transcript.Update(fullMsg);
