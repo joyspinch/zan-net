@@ -25,10 +25,14 @@ public class WebSocketConnection : IDisposable {
     }
 
     private byte[] EnsureSendScratch(int need) {
+        if (need <= 0) {
+            return this.sendScratch != null ? this.sendScratch : new byte[4096];
+        }
         if (this.sendScratch == null || this.sendScratch.Length < need) {
-            int cap = this.sendScratch != null && this.sendScratch.Length > 0 ? this.sendScratch.Length : 4096;
-            while (cap < need) { cap = cap * 2; }
-            this.sendScratch = new byte[cap];
+            long cap = this.sendScratch != null && this.sendScratch.Length > 0 ? (long)this.sendScratch.Length : 4096L;
+            while (cap < (long)need) { cap = cap * 2L; }
+            if (cap > 2147483647L) { cap = (long)need; }
+            this.sendScratch = new byte[(int)cap];
         }
         return this.sendScratch;
     }
