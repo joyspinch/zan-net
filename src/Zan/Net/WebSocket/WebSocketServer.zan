@@ -15,7 +15,7 @@ namespace Zan.Net.WebSocket;
 // 5. UTF-8 编码合规安全门禁（非法文本载荷阻断 1007）。
 // 6. 支持全局并发广播（Broadcast）、连接生命周期监听及优雅停机。
 public class WebSocketServer : IDisposable {
-    public TcpListener listener;
+    public TcpListener? listener;
     public string host;
     public int port;
     public bool running;
@@ -23,13 +23,13 @@ public class WebSocketServer : IDisposable {
     public int maxConnections;
     public int requestTimeoutMs;
 
-    public WebSocketMessageHandler messageHandler;
-    public WebSocketContextMessageHandler contextHandler;
-    public WebSocketConnectionHandler connectHandler;
-    public WebSocketConnectionHandler closeHandler;
+    public WebSocketMessageHandler? messageHandler;
+    public WebSocketContextMessageHandler? contextHandler;
+    public WebSocketConnectionHandler? connectHandler;
+    public WebSocketConnectionHandler? closeHandler;
 
     public List<WebSocketConnection> connections;
-    public List<string> allowedOrigins;
+    public List<string>? allowedOrigins;
     private object connLock;
     private WsCallbackFailures failures = new WsCallbackFailures("ws");
     private long lastConnTask;
@@ -56,8 +56,9 @@ public class WebSocketServer : IDisposable {
     // 配置允许跨域握手的 Origin 白名单（防止跨站 WebSocket 劫持 CSWSH）。
     public WebSocketServer AllowOrigin(string origin) {
         if (origin != null && origin.Length > 0) {
-            if (this.allowedOrigins == null) { this.allowedOrigins = new List<string>(); }
-            this.allowedOrigins.Add(origin);
+            List<string>? origins = this.allowedOrigins;
+            if (origins == null) { origins = new List<string>(); this.allowedOrigins = origins; }
+            origins.Add(origin);
         }
         return this;
     }
@@ -115,12 +116,13 @@ public class WebSocketServer : IDisposable {
     // 启动非阻塞 Accept 循环
     public async void Start() {
         Socket.Initialize();
-        this.listener = new TcpListener(this.host, this.port);
-        this.listener.Start();
+        TcpListener lst = new TcpListener(this.host, this.port);
+        this.listener = lst;
+        lst.Start();
         this.running = true;
 
         while (this.running) {
-            nint clientSock = await this.listener.AcceptAsync();
+            nint clientSock = await lst.AcceptAsync();
             if (clientSock >= 0) {
                 Socket.SetNoDelay(clientSock);
                 if (!this.TryAcquireConnectionSlot()) {
@@ -135,13 +137,12 @@ public class WebSocketServer : IDisposable {
     }
 
     private async void HandleConnection(nint clientSock) {
-        WebSocketConnection conn = null;
-        HttpDeadlineToken watch = null;
-        TcpClient client = null;
+        WebSocketConnection? conn = null;
+        HttpDeadlineToken? watch = null;
+        TcpClient client = TcpClient.FromSocket(clientSock);
         try {
             Socket.SetNonBlocking(clientSock);
             watch = HttpDeadline.Arm(clientSock, this.requestTimeoutMs);
-            client = TcpClient.FromSocket(clientSock);
             WsReader reader = new WsReader(clientSock);
             int headerEnd = -1;
             bool alive = true;
@@ -210,8 +211,9 @@ public class WebSocketServer : IDisposable {
             conn = new WebSocketConnection(clientSock, client);
 
             this.AddConnection(conn);
-            if (this.connectHandler != null) {
-                try { await this.connectHandler(conn); }
+            WebSocketConnectionHandler? onConn = this.connectHandler;
+            if (onConn != null) {
+                try { await onConn(conn); }
                 catch (Exception failure) {
                     this.failures.Record("onConnect", failure);
                     return;
@@ -229,9 +231,10 @@ public class WebSocketServer : IDisposable {
             HttpDeadline.Disarm(watch);
             if (conn != null) {
                 this.RemoveConnection(conn);
-                if (this.closeHandler != null) {
+                WebSocketConnectionHandler? onClose = this.closeHandler;
+                if (onClose != null) {
                     try {
-                        await this.closeHandler(conn);
+                        await onClose(conn);
                     } catch (Exception ex) {
                         this.failures.Record("onClose", ex);
                     } catch {
@@ -269,7 +272,7 @@ public class WebSocketServer : IDisposable {
             }
             if (!conn.connected) { return; }
 
-            string message = null;
+            string message = "";
             int fastOp = 0;
             if (asm.opcode < 0 && reader.TryTakeFastMessage(total, true, out fastOp, out message)) {
                 // 单帧快路径命中：已就地 SIMD 去掩码并完成 UTF-8 校验，免 WsFrame/payload/Assembler 分配。
@@ -322,13 +325,15 @@ public class WebSocketServer : IDisposable {
 
                 message = asm.Complete();
             }
-            string reply = null;
+            string? reply = null;
 
             try {
-                if (this.contextHandler != null) {
-                    reply = await this.contextHandler(conn, message);
-                } else if (this.messageHandler != null) {
-                    reply = await this.messageHandler(message);
+                WebSocketContextMessageHandler? ctxH = this.contextHandler;
+                WebSocketMessageHandler? msgH = this.messageHandler;
+                if (ctxH != null) {
+                    reply = await ctxH(conn, message);
+                } else if (msgH != null) {
+                    reply = await msgH(message);
                 }
             } catch (Exception failure) {
                 this.failures.Record("onMessage", failure);
@@ -387,8 +392,9 @@ public class WebSocketServer : IDisposable {
     // 优雅停机并断开所有活跃客户端连接
     public void Stop() {
         this.running = false;
-        if (this.listener != null) {
-            this.listener.Stop();
+        TcpListener? lst = this.listener;
+        if (lst != null) {
+            lst.Stop();
         }
         List<WebSocketConnection> snap = new List<WebSocketConnection>();
         lock (this.connLock) {

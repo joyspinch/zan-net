@@ -7,11 +7,11 @@ using System.Threading;
 namespace Zan.Net;
 
 public class WsLink {
-    public Connection conn;
-    public WsWriter writer;
-    public TcpClient client;
+    public Connection? conn;
+    public WsWriter? writer;
+    public TcpClient? client;
     public bool busy;
-    public Queue<AsyncGate> waiters;
+    public Queue<AsyncGate>? waiters;
     private object syncLock;
 
     public WsLink() {
@@ -19,15 +19,16 @@ public class WsLink {
     }
 
     public async bool LockAsync() {
-        AsyncGate g = null;
+        AsyncGate? g = null;
         lock (this.syncLock) {
             if (!this.busy) {
                 this.busy = true;
                 return true;
             }
             g = new AsyncGate();
-            if (this.waiters == null) { this.waiters = new Queue<AsyncGate>(); }
-            this.waiters.Enqueue(g);
+            Queue<AsyncGate>? w = this.waiters;
+            if (w == null) { w = new Queue<AsyncGate>(); this.waiters = w; }
+            w.Enqueue(g);
         }
         await g.Wait();
         g.Close();
@@ -36,8 +37,9 @@ public class WsLink {
 
     public void Unlock() {
         lock (this.syncLock) {
-            if (this.waiters != null && this.waiters.Count() > 0) {
-                AsyncGate g = this.waiters.Dequeue();
+            Queue<AsyncGate>? w = this.waiters;
+            if (w != null && w.Count() > 0) {
+                AsyncGate g = w.Dequeue();
                 g.Signal();
             } else {
                 this.busy = false;

@@ -23,7 +23,7 @@ public class FwdPool : IDisposable {
     }
 
     // 取一条可用的空闲链路，没有则返回 null（调用方新建）。
-    public FwdChannel Take() {
+    public FwdChannel? Take() {
         lock (items) {
             long now = Stopwatch.GetMilliseconds();
             while (this.items.Count > 0) {

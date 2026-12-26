@@ -7,6 +7,6 @@ namespace Zan.Net.Mqtt;
 public class MqttPacket {
     public int packetType;
     public int flags;
-    public byte[] body;
+    public byte[] body = new byte[0];
     public int bodyLen;
 }

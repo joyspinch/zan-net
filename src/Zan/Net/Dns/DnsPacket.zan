@@ -323,7 +323,7 @@ public class DnsPacket {
     }
 
     // 解析 DNS 响应报文
-    public static DnsPacket Parse(byte[] data, int length) {
+    public static DnsPacket? Parse(byte[] data, int length) {
         if (data == null || length < 12) {
             return null;
         }

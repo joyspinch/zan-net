@@ -32,12 +32,12 @@ public partial class HttpForwarder : IDisposable {
     private long lastConnTask;
     private int active;
     private bool running;
-    private TcpListener listener;
+    private TcpListener? listener;
     // 明文链路接收的空闲截止（毫秒；0 = 不设限），实例级配置，
     // 由 Start 之后建立的每条 FwdChannel 在创建时取走。
     private int recvIdleMs;
     // 上游 keep-alive：pool 为 null 即每请求一连。
-    private FwdPool pool;
+    private FwdPool? pool;
     private int maxIdleUp;
     private int idleUpMs;
 
@@ -221,7 +221,8 @@ public partial class HttpForwarder : IDisposable {
         if (idleMs > 86400000) { idleMs = 86400000; }
         this.maxIdleUp = maxIdle;
         this.idleUpMs = idleMs;
-        if (this.pool != null) { this.pool.CloseAll(); }
+        FwdPool? p = this.pool;
+        if (p != null) { p.CloseAll(); }
         this.pool = new FwdPool(maxIdle, idleMs);
         return this;
     }
@@ -229,8 +230,9 @@ public partial class HttpForwarder : IDisposable {
     // 关掉上游连接复用，退回“每请求一连 + Connection:
     // close”的旧行为（上游对 keep-alive 处理有问题时的逃生口）。
     public HttpForwarder DisableUpstreamKeepAlive() {
-        if (this.pool != null) {
-            this.pool.CloseAll();
+        FwdPool? p = this.pool;
+        if (p != null) {
+            p.CloseAll();
             this.pool = null;
         }
         return this;
@@ -238,7 +240,7 @@ public partial class HttpForwarder : IDisposable {
 
     // 上游连接池（未启用复用时为 null）：命中/未命中
     // 次数与当前空闲数可直接报给监控。
-    public FwdPool UpstreamPool() {
+    public FwdPool? UpstreamPool() {
         return this.pool;
     }
 
@@ -262,10 +264,12 @@ public partial class HttpForwarder : IDisposable {
     // 停止 accept 循环（已建立的连接自然收尾）。
     public void Stop() {
         this.running = false;
-        if (this.listener != null) {
-            this.listener.Stop();
+        TcpListener? lst = this.listener;
+        if (lst != null) {
+            lst.Stop();
         }
-        if (this.pool != null) { this.pool.CloseAll(); }
+        FwdPool? p = this.pool;
+        if (p != null) { p.CloseAll(); }
     }
 
     public void Dispose() {
@@ -297,11 +301,12 @@ public partial class HttpForwarder : IDisposable {
     // 一路慢速流式响应不会挡住其他连接。运行期间不返回。
     public async void Start() {
         Socket.Initialize();
-        this.listener = new TcpListener(this.listenHost, this.listenPort);
-        this.listener.Start();
+        TcpListener lst = new TcpListener(this.listenHost, this.listenPort);
+        this.listener = lst;
+        lst.Start();
         this.running = true;
         while (this.running) {
-            nint client = await this.listener.AcceptAsync();
+            nint client = await lst.AcceptAsync();
             if (client < 0) { break; }
             Socket.SetNoDelay(client);
             if (!this.TryAcquireConnectionSlot()) {
@@ -335,7 +340,7 @@ public partial class HttpForwarder : IDisposable {
     private async void ServeOnce(nint clientSock) {
         FwdChannel client = FwdChannel.OfSocket(clientSock, this.recvIdleMs);
         FwdReader creader = new FwdReader(client, this.chunkBytes);
-        FwdReader ureader = null;
+        FwdReader? ureader = null;
         try {
         string head = await creader.ReadHeadAsync(this.maxHeadBytes);
         if (head.Length == 0) {
@@ -366,9 +371,10 @@ public partial class HttpForwarder : IDisposable {
 
         // 上游链路优先从池里拿（省一次 TCP+TLS 握手）。
         bool pooled = false;
-        FwdChannel up = null;
-        if (this.pool != null) {
-            up = this.pool.Take();
+        FwdChannel? up = null;
+        FwdPool? takePool = this.pool;
+        if (takePool != null) {
+            up = takePool.Take();
             pooled = up != null;
         }
         if (up == null) { up = await this.ConnectUpstream(); }
@@ -536,8 +542,9 @@ public partial class HttpForwarder : IDisposable {
                 if (want >= 0 && moved != want) { reusable = false; }
             }
         }
-        if (reusable) {
-            this.pool.Give(up);
+        FwdPool? givePool = this.pool;
+        if (reusable && givePool != null) {
+            givePool.Give(up);
         } else {
             up.Close();
         }
@@ -551,7 +558,7 @@ public partial class HttpForwarder : IDisposable {
     // CONNECT：连上游后回 200，然后双向裸字节对拷
     // （TLS 直通，转发器不解密）。
     private async void ServeConnect(FwdChannel client, FwdReader creader) {
-        TcpClient conn = await TcpClient.ConnectAsync(this.upHost, this.upPort,
+        TcpClient? conn = await TcpClient.ConnectAsync(this.upHost, this.upPort,
                                                       this.timeoutMs);
         if (conn == null) {
             int _b = await client.SendAllAsync(
@@ -578,8 +585,8 @@ public partial class HttpForwarder : IDisposable {
     // TcpClient.ConnectAsync：按解析结果的地址族逐条建连——
     // 此前裸 AF_INET 套接字连 IPv6 上游（[::1]）恒失败；
     // 上游是运营者配置的目标，回环上游（本地 sidecar/测试）合法。
-    private async FwdChannel ConnectUpstream() {
-        TcpClient conn = await TcpClient.ConnectAsync(this.upHost, this.upPort,
+    private async FwdChannel? ConnectUpstream() {
+        TcpClient? conn = await TcpClient.ConnectAsync(this.upHost, this.upPort,
                                                       this.timeoutMs);
         if (conn == null) { return null; }
         nint sock = conn.Sock();
@@ -593,7 +600,7 @@ public partial class HttpForwarder : IDisposable {
             return null;
         }
         if (!this.verifyTls) { ctx.DisableVerify(); }
-        TlsStream stream = await TlsStream.ConnectAsync(ctx, sock, this.upHost, this.timeoutMs);
+        TlsStream? stream = await TlsStream.ConnectAsync(ctx, sock, this.upHost, this.timeoutMs);
         if (stream == null) {
             Socket.Close(sock);
             ctx.Free();
@@ -903,7 +910,7 @@ public partial class HttpForwarder : IDisposable {
                     Buffer.CopyView(src.buf.AsView(0, sz + 2), frameBuf, slen);
                     src.buf.Discard(sz + 2);
                     int fw = 0;
-                    if (!HttpForwarder.TrySendBytesSliceSync(dst, frameBuf, 0, frameLen, out fw)) {
+                    if (frameBuf != null && !HttpForwarder.TrySendBytesSliceSync(dst, frameBuf, 0, frameLen, out fw)) {
                         fw = await dst.FinishSendViewAsync(StringView.FromBytes(frameBuf, 0, frameLen), fw);
                     }
                     if (fw < frameLen) { return -1; }

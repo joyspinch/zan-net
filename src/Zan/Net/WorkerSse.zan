@@ -13,9 +13,9 @@ namespace Zan.Net;
 // 的理由见 Worker.ProtoEntryFn 的文档。
 public class WorkerSse {
     // SSE 订阅者握手完成后调用；应用持有 SseConnection 主动推事件。
-    public static SseSubscriberHandler onSseSubscriber;
+    public static SseSubscriberHandler? onSseSubscriber;
     // SSE 握手前置鉴权回调（发送 200 OK 前调用）：返回 0 或 200 放行，否则返回对应 HTTP 状态码并断连。
-    public static SseAuthorizeHandler onSseAuthorize;
+    public static SseAuthorizeHandler? onSseAuthorize;
     // 可选 CORS 允许源（默认空，不下发 Access-Control-Allow-Origin，避免通配符 * 暴露凭据流）。
     public static string corsAllowOrigin = "";
 
@@ -116,7 +116,7 @@ public class WorkerSse {
     public static async void HandleSse(Worker w, nint clientSock) {
         TcpClient client = TcpClient.FromSocket(clientSock);
         try {
-            HttpDeadlineToken watch = HttpDeadline.Arm(clientSock, w.requestTimeout);
+            HttpDeadlineToken? watch = HttpDeadline.Arm(clientSock, w.requestTimeout);
 
             StringBuilder reqSb = new StringBuilder();
             string tail = "";
@@ -146,10 +146,11 @@ public class WorkerSse {
             HttpRequest head = HttpRequest.Parse(req);
             if (head.path.Length > 0) { path = head.path; }
 
-            if (WorkerSse.onSseAuthorize != null) {
+            SseAuthorizeHandler? authH = WorkerSse.onSseAuthorize;
+            if (authH != null) {
                 int authStatus = 200;
                 try {
-                    authStatus = WorkerSse.onSseAuthorize(head);
+                    authStatus = authH(head);
                 } catch (Exception failure) {
                     w.NoteCallbackFailure("onSseAuthorize", failure);
                     authStatus = 500;
@@ -181,8 +182,9 @@ public class WorkerSse {
             SseConnection sse = SseConnection.Of(client, path);
             WorkerSse.Attach(sse);
             try {
-                if (WorkerSse.onSseSubscriber != null) {
-                    try { await WorkerSse.onSseSubscriber(sse); }
+                SseSubscriberHandler? subH = WorkerSse.onSseSubscriber;
+                if (subH != null) {
+                    try { await subH(sse); }
                     catch (Exception failure) {
                         sse.Close();
                         w.NoteCallbackFailure("onSseSubscriber", failure);

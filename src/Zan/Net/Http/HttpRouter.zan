@@ -6,9 +6,9 @@ namespace Zan.Net.Http;
 
 public class HttpRouter {
     private List<HttpRoute> routes;
-    private int[] bucketHead;
-    private int[] bucketTail;
-    private int[] nextRoute;
+    private int[]? bucketHead;
+    private int[]? bucketTail;
+    private int[]? nextRoute;
     private int bucketMask;
 
     // 创建空路由表。
@@ -75,20 +75,24 @@ public class HttpRouter {
     private void AddRoute(HttpRoute route) {
         int idx = this.routes.Count;
         this.routes.Add(route);
-        if (this.bucketHead == null || (idx + 1) * 2 > this.bucketHead.Length) {
+        int[]? bh = this.bucketHead;
+        int[]? bt = this.bucketTail;
+        int[]? nr = this.nextRoute;
+        if (bh == null || bt == null || nr == null || (idx + 1) * 2 > bh.Length) {
             this.RebuildIndex((idx + 1) * 2);
             return;
         }
-        if (idx >= this.nextRoute.Length) {
-            int[] grown = new int[this.nextRoute.Length * 2];
-            for (int i = 0; i < idx; i = i + 1) { grown[i] = this.nextRoute[i]; }
+        if (idx >= nr.Length) {
+            int[] grown = new int[nr.Length * 2];
+            for (int i = 0; i < idx; i = i + 1) { grown[i] = nr[i]; }
             this.nextRoute = grown;
+            nr = grown;
         }
-        this.nextRoute[idx] = -1;
+        nr[idx] = -1;
         int b = (int)(HttpRouter.HashString(route.path) & (ulong)this.bucketMask);
-        if (this.bucketHead[b] < 0) {
-            this.bucketHead[b] = idx;
-            this.bucketTail[b] = idx;
+        if (bh[b] < 0) {
+            bh[b] = idx;
+            bt[b] = idx;
         } else {
             this.nextRoute[this.bucketTail[b]] = idx;
             this.bucketTail[b] = idx;
@@ -157,7 +161,7 @@ public class HttpRouter {
             return HttpResponse.NotFound();
         }
         bool pathMatched = false;
-        StringBuilder allowSb = null;
+        StringBuilder? allowSb = null;
         string reqMethod = request.method;
         while (cur >= 0) {
             HttpRoute r = this.routes[cur];

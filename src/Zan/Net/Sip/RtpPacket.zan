@@ -20,7 +20,7 @@ public class RtpPacket {
         this.sequenceNumber = 0;
         this.timestamp = 0;
         this.ssrc = 12345678;
-        this.payload = null;
+        this.payload = new byte[0];
     }
 
     // 快速创建 RTP 音频包。
@@ -88,7 +88,7 @@ public class RtpPacket {
     }
 
     // 从缓冲区解码 RTP 包（RFC 3550 规范）。
-    public static RtpPacket Decode(byte[] buf, int offset, int length) {
+    public static RtpPacket? Decode(byte[] buf, int offset, int length) {
         if (buf == null || offset < 0 || length < 12 || offset > buf.Length || length > buf.Length - offset) { return null; }
         int b0 = buf[offset] & 255;
         int version = (b0 >> 6) & 3;

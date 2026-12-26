@@ -49,23 +49,23 @@ public class SipClient : IDisposable {
 
     // 发送 OPTIONS 并等待最终响应——标准的
     // "服务器是否存活 / 支持什么"探测。超时返回 null。
-    public async SipMessage OptionsAsync() {
+    public async SipMessage? OptionsAsync() {
         string target = "sip:" + this.host;
         SipMessage req = SipMessage.Request("OPTIONS", target);
         AddCommon(req, target, "OPTIONS");
-        SipMessage r = await TransactAsync(req);
+        SipMessage? r = await TransactAsync(req);
         return r;
     }
 
     // 为 user 发送 REGISTER（给定过期时间）；401/407 质询原样返回，超时返回 null。
-    public async SipMessage RegisterAsync(string user, int expires) {
+    public async SipMessage? RegisterAsync(string user, int expires) {
         string target = "sip:" + this.host;
         SipMessage req = SipMessage.Request("REGISTER", target);
         AddCommon(req, "sip:" + user + "@" + this.host, "REGISTER");
         string portStr = Convert.ToString(this.localSipPort > 0 ? this.localSipPort : NetConstants.PortSip);
         req.Add("Contact", "<sip:" + user + "@" + this.localIp + ":" + portStr + ">");
         req.Add("Expires", Convert.ToString(expires));
-        SipMessage r = await TransactAsync(req);
+        SipMessage? r = await TransactAsync(req);
         return r;
     }
 
@@ -100,7 +100,7 @@ public class SipClient : IDisposable {
         string sdpBody = localSdp.Serialize();
         req.SetBody(sdpBody);
 
-        UdpClient udp = null;
+        UdpClient? udp = null;
         if (this.localSipPort > 0) {
             udp = UdpClient.Bind(this.localIp, this.localSipPort);
         }
@@ -134,7 +134,7 @@ public class SipClient : IDisposable {
                 int rn = await udp.RecvBytesFromAsync(rb, 65536, waitMs);
                 if (rn > 0) {
                     string d = rb.ToStr(0, rn);
-                    SipMessage resp = SipMessage.Parse(d);
+                    SipMessage? resp = SipMessage.Parse(d);
                     if (resp != null && !resp.GetIsRequest()) {
                         string respCallId = resp.Header("Call-ID");
                         string respCSeq = resp.Header("CSeq");
@@ -158,7 +158,7 @@ public class SipClient : IDisposable {
                                 }
                                 string remoteSdpText = resp.GetBody();
                                 if (remoteSdpText.Length > 0) {
-                                    SdpMessage remoteSdp = SdpMessage.Parse(remoteSdpText);
+                                    SdpMessage? remoteSdp = SdpMessage.Parse(remoteSdpText);
                                     call.SetRemoteSdp(remoteSdp);
                                 }
                                 call.SetState(SipCallState.Connected);
@@ -209,7 +209,7 @@ public class SipClient : IDisposable {
         this.FillHeaders(bye, this.NewBranch(seq), call.GetCallerUri(), call.GetLocalTag(),
             call.GetCalleeUri(), call.GetRemoteTag(), call.GetCallId(), seq, "BYE");
 
-        SipMessage r = await TransactAsync(bye);
+        SipMessage? r = await TransactAsync(bye);
         call.Close();
         return r != null && r.GetStatus() == 200;
     }
@@ -228,7 +228,7 @@ public class SipClient : IDisposable {
         this.FillHeaders(cancel, branch, call.GetCallerUri(), call.GetLocalTag(),
             call.GetCalleeUri(), "", call.GetCallId(), call.GetCSeq(), "CANCEL");
 
-        SipMessage r = await TransactAsync(cancel);
+        SipMessage? r = await TransactAsync(cancel);
         call.Close();
         return r != null && r.GetStatus() == 200;
     }
@@ -269,15 +269,15 @@ public class SipClient : IDisposable {
     // 非 INVITE 客户端事务：500ms 起重传并翻倍至 4s，
     // 32s 后放弃（Timer E/F）。临时 1xx 响应不重启计时器、直接跳过；
     // 首个最终（>=200）响应生效。超时返回 null。
-    private async SipMessage TransactAsync(SipMessage req) {
-        UdpClient udp = null;
+    private async SipMessage? TransactAsync(SipMessage req) {
+        UdpClient? udp = null;
         if (this.localSipPort > 0) {
             udp = UdpClient.Bind(this.localIp, this.localSipPort);
         }
         if (udp == null) {
             udp = new UdpClient();
         }
-        SipMessage result = null;
+        SipMessage? result = null;
         try {
             string reqCallId = req.Header("Call-ID");
             string reqCSeq = req.Header("CSeq");
@@ -305,7 +305,7 @@ public class SipClient : IDisposable {
                 int rn = await udp.RecvBytesFromAsync(rb, 65536, waitMs);
                 if (rn > 0) {
                     string d = rb.ToStr(0, rn);
-                    SipMessage m = SipMessage.Parse(d);
+                    SipMessage? m = SipMessage.Parse(d);
                     if (m != null && !m.isRequest) {
                         string respCallId = m.Header("Call-ID");
                         string respCSeq = m.Header("CSeq");

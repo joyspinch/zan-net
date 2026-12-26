@@ -890,9 +890,9 @@ public partial class Worker {
     // 分片文件声明的类型名不被拼写就不进编译图（见 ProtoEntryFn 注释）。
     // 专用协议在 RunAll 经 CheckProtoEntries 前置报错；http 端口只在
     // HasWsHandlers() 且槽非空时才走升级路径。
-    public static ProtoEntryFn wsEntry;
-    public static ProtoEntryFn sseEntry;
-    public static ProtoEntryFn mqttEntry;
+    public static ProtoEntryFn? wsEntry;
+    public static ProtoEntryFn? sseEntry;
+    public static ProtoEntryFn? mqttEntry;
 
     private async void RunOnSocket(nint sock) {
         this.running = true;
@@ -947,7 +947,7 @@ public partial class Worker {
 
     // itself arrives as a delegate. 槽为空（分片未装）时关连接归还计数，
     // 不 NRE——专用协议在 RunAll 已先行报错，这里是兜底。
-    private async void RunProto(ProtoEntryFn entry, nint clientSock) {
+    private async void RunProto(ProtoEntryFn? entry, nint clientSock) {
         if (entry == null) {
             Socket.Close(clientSock);
             this.DropConn();

@@ -7,10 +7,10 @@ namespace Zan.Net.WebSocket;
 // 单条活跃 WebSocket 客户端连接上下文
 public class WebSocketConnection : IDisposable {
     public nint sock;
-    public TcpClient client;
+    public TcpClient? client;
     public bool connected;
     // 协程安全发送锁：禁止跨 await 持有 OS Mutex，防止 M:N 调度切换线程导致死锁。
-    private AsyncRwLock sendLock;
+    private AsyncRwLock? sendLock;
     private byte[] sendScratch;
     private object disposeLock;
     private long lastSendTask;
@@ -72,11 +72,11 @@ public class WebSocketConnection : IDisposable {
 
     internal async int SendEncodedAsync(byte[] encoded, int frameLen) {
         if (encoded == null || frameLen <= 0) { return -1; }
-        AsyncRwLock lk = this.sendLock;
+        AsyncRwLock? lk = this.sendLock;
         if (lk == null) { return -1; }
         if (!lk.TryEnterWrite()) { await lk.EnterWrite(); }
         try {
-            TcpClient c = this.client;
+            TcpClient? c = this.client;
             if (c == null) { return -1; }
             int sync = c.TrySendBytesSync(encoded, 0, frameLen);
             if (sync == frameLen) { return frameLen; }
@@ -91,7 +91,7 @@ public class WebSocketConnection : IDisposable {
 
     private async void FinishEncodedLockedAsync(AsyncRwLock lk, byte[] encoded, int offset, int rem) {
         try {
-            TcpClient c = this.client;
+            TcpClient? c = this.client;
             if (c != null && rem > 0) {
                 int _s = await c.SendBytesAsync(encoded, offset, rem);
             }
@@ -105,10 +105,10 @@ public class WebSocketConnection : IDisposable {
     // 广播热路径：优先非阻塞同步直写（零协程分配）；仅遇写锁竞争或内核发送缓冲满时退回异步协程。
     internal void SendPreEncodedFast(byte[] encoded, int frameLen) {
         if (!this.connected || encoded == null || frameLen <= 0) { return; }
-        AsyncRwLock lk = this.sendLock;
+        AsyncRwLock? lk = this.sendLock;
         if (lk == null) { return; }
         if (lk.TryEnterWrite()) {
-            TcpClient c = this.client;
+            TcpClient? c = this.client;
             if (c == null || !this.connected) {
                 lk.ExitWrite();
                 return;
@@ -135,11 +135,11 @@ public class WebSocketConnection : IDisposable {
 
     private async int SendRawTextFrameAsync(int opcode, string data, int len) {
         if (len < 0) { return -1; }
-        AsyncRwLock lk = this.sendLock;
+        AsyncRwLock? lk = this.sendLock;
         if (lk == null) { return -1; }
         if (!lk.TryEnterWrite()) { await lk.EnterWrite(); }
         try {
-            TcpClient c = this.client;
+            TcpClient? c = this.client;
             if (c == null) { return -1; }
             int hlen = WsFrame.HeaderLen(len);
             int total = hlen + len;
@@ -161,11 +161,11 @@ public class WebSocketConnection : IDisposable {
 
     private async int SendRawBytesFrameAsync(int opcode, byte[] data, int len) {
         if (len < 0) { return -1; }
-        AsyncRwLock lk = this.sendLock;
+        AsyncRwLock? lk = this.sendLock;
         if (lk == null) { return -1; }
         if (!lk.TryEnterWrite()) { await lk.EnterWrite(); }
         try {
-            TcpClient c = this.client;
+            TcpClient? c = this.client;
             if (c == null) { return -1; }
             int hlen = WsFrame.HeaderLen(len);
             int total = hlen + len;
@@ -206,7 +206,7 @@ public class WebSocketConnection : IDisposable {
     public async void PingAsync() {
         if (!this.connected) { return; }
         try {
-            int _r = await this.SendRawTextFrameAsync(WsOpcode.Ping, null, 0);
+            int _r = await this.SendRawTextFrameAsync(WsOpcode.Ping, "", 0);
         } catch (Exception ex) {
             this.connected = false;
         }
@@ -218,7 +218,7 @@ public class WebSocketConnection : IDisposable {
         if (!this.connected) { return; }
         this.connected = false;
         try {
-            int _r = await this.SendRawTextFrameAsync(WsOpcode.Close, null, 0);
+            int _r = await this.SendRawTextFrameAsync(WsOpcode.Close, "", 0);
         } catch (Exception ex) {
             // best-effort: ignore non-fatal transport send/flush failure
         } finally {
@@ -238,7 +238,7 @@ public class WebSocketConnection : IDisposable {
 
     public void Dispose() {
         this.connected = false;
-        TcpClient c = null;
+        TcpClient? c = null;
         nint s = -1;
         lock (this.disposeLock) {
             c = this.client;
@@ -248,8 +248,9 @@ public class WebSocketConnection : IDisposable {
         }
         if (c != null) { c.Close(); }
         else if (Socket.IsValidHandle(s)) { Socket.Close(s); }
-        if (this.sendLock != null) {
-            this.sendLock.Close();
+        AsyncRwLock? sl = this.sendLock;
+        if (sl != null) {
+            sl.Close();
             this.sendLock = null;
         }
     }

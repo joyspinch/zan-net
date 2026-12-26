@@ -7,7 +7,7 @@ namespace Zan.Net.Mqtt;
 // 表示一个解码完成的完整 MQTT 报文。
 public class MqttReader {
     private nint sock;
-    private TlsStream tls;
+    private TlsStream? tls;
     private byte[] buf;
     private int len;
     private int cap;
@@ -100,8 +100,9 @@ public class MqttReader {
             this.Ensure(target);
         }
         int n = 0;
-        if (this.tls != null) {
-            n = await this.tls.RecvBytesAsync(this.tmp, 0, readCap);
+        TlsStream? t = this.tls;
+        if (t != null) {
+            n = await t.RecvBytesAsync(this.tmp, 0, readCap);
         } else {
             n = await Socket.RecvOv(this.sock, this.tmp, readCap);
         }
@@ -161,7 +162,7 @@ public class MqttReader {
     }
 
     // 读取下一个完整报文。返回 null 表示流结束或协议错误。
-    public async MqttPacket ReadPacketAsync() {
+    public async MqttPacket? ReadPacketAsync() {
         while (true) {
             int sz = this.PacketSize();
             if (sz > 0) {

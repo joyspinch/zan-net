@@ -19,8 +19,8 @@ public class Pop3Client : IDisposable {
     private int timeoutMs;
     private bool useTls;
     private bool verifyTls;
-    private TcpClient conn;
-    private TlsStream tls;
+    private TcpClient? conn;
+    private TlsStream? tls;
     private bool open;
 
     private byte[] inbuf;
@@ -41,8 +41,8 @@ public class Pop3Client : IDisposable {
         this.conn = null;
         this.tls = null;
         this.open = false;
-        this.inbuf = null;
-        this.recvTmp = null;
+        this.inbuf = new byte[0];
+        this.recvTmp = new byte[0];
         this.inhead = 0;
         this.intail = 0;
         this.incap = 0;
@@ -75,7 +75,7 @@ public class Pop3Client : IDisposable {
             return Pop3Result.Ok("Already connected");
         }
         Socket.Initialize();
-        TcpClient c = await TcpClient.ConnectAsync(this.host, this.port, this.timeoutMs);
+        TcpClient? c = await TcpClient.ConnectAsync(this.host, this.port, this.timeoutMs);
         if (c == null) {
             return Pop3Result.Fail("connect", "无法连接到 POP3 服务器: " + this.host + ":" + Convert.ToString(this.port));
         }
@@ -84,7 +84,7 @@ public class Pop3Client : IDisposable {
         if (this.useTls) {
             TlsContext ctx = TlsContext.CreateClient();
             if (!this.verifyTls) { ctx.DisableVerify(); }
-            TlsStream ts = await TlsStream.ConnectAsync(ctx, c.GetSocket(), this.host, this.timeoutMs);
+            TlsStream? ts = await TlsStream.ConnectAsync(ctx, c.GetSocket(), this.host, this.timeoutMs);
             if (ts == null) {
                 this.Close();
                 return Pop3Result.Fail("tls", "POP3S TLS 握手失败: " + ctx.error);
@@ -96,7 +96,7 @@ public class Pop3Client : IDisposable {
         this.inhead = 0;
         this.intail = 0;
 
-        string greeting = await this.readResponse();
+        string? greeting = await this.readResponse();
         if (greeting == null || !Pop3Client.IsOk(greeting)) {
             this.Close();
             return Pop3Result.Fail("greeting", "POP3 问候失败: " + this.lastResponse);
@@ -127,7 +127,7 @@ public class Pop3Client : IDisposable {
         if (!await this.writeLine("USER " + user)) {
             return Pop3Result.Fail("user", "发送 USER 命令失败");
         }
-        string userResp = await this.readResponse();
+        string? userResp = await this.readResponse();
         if (userResp == null || !Pop3Client.IsOk(userResp)) {
             return Pop3Result.Fail("user", "USER 鉴权失败: " + this.lastResponse);
         }
@@ -135,7 +135,7 @@ public class Pop3Client : IDisposable {
         if (!await this.writeLine("PASS " + pass)) {
             return Pop3Result.Fail("pass", "发送 PASS 命令失败");
         }
-        string passResp = await this.readResponse();
+        string? passResp = await this.readResponse();
         if (passResp == null || !Pop3Client.IsOk(passResp)) {
             return Pop3Result.Fail("pass", "PASS 鉴权失败: " + this.lastResponse);
         }
@@ -151,7 +151,7 @@ public class Pop3Client : IDisposable {
         if (!await this.writeLine("STAT")) {
             return Pop3Result.Fail("stat", "发送 STAT 失败");
         }
-        string resp = await this.readResponse();
+        string? resp = await this.readResponse();
         if (resp == null || !Pop3Client.IsOk(resp)) {
             return Pop3Result.Fail("stat", "STAT 查询失败: " + this.lastResponse);
         }
@@ -182,12 +182,12 @@ public class Pop3Client : IDisposable {
         if (!this.open) { return list; }
         if (!await this.writeLine("LIST")) { return list; }
 
-        string resp = await this.readResponse();
+        string? resp = await this.readResponse();
         if (resp == null || !Pop3Client.IsOk(resp)) { return list; }
 
         int lines = 0;
         while (lines < 100000) {
-            string line = await this.readLineRaw();
+            string? line = await this.readLineRaw();
             if (line == null || line == ".") { break; }
             lines = lines + 1;
             int sp = line.IndexOf(" ", 0);
@@ -204,11 +204,11 @@ public class Pop3Client : IDisposable {
 
     // 获取指定编号邮件的全文（RETR）。
     // 自动按 RFC 1939 处理点转义（Byte-Unstuffing：多行中以 ".." 开头的行脱掉前导点）。
-    public async string RetrAsync(int msgId) {
+    public async string? RetrAsync(int msgId) {
         if (!this.open || msgId <= 0) { return null; }
         if (!await this.writeLine("RETR " + Convert.ToString(msgId))) { return null; }
 
-        string resp = await this.readResponse();
+        string? resp = await this.readResponse();
         if (resp == null || !Pop3Client.IsOk(resp)) { return null; }
 
         return await this.readMultiLineAsync();
@@ -218,7 +218,7 @@ public class Pop3Client : IDisposable {
     public async bool DeleAsync(int msgId) {
         if (!this.open || msgId <= 0) { return false; }
         if (!await this.writeLine("DELE " + Convert.ToString(msgId))) { return false; }
-        string resp = await this.readResponse();
+        string? resp = await this.readResponse();
         return Pop3Client.IsOk(resp);
     }
 
@@ -226,7 +226,7 @@ public class Pop3Client : IDisposable {
     public async bool RsetAsync() {
         if (!this.open) { return false; }
         if (!await this.writeLine("RSET")) { return false; }
-        string resp = await this.readResponse();
+        string? resp = await this.readResponse();
         return Pop3Client.IsOk(resp);
     }
 
@@ -234,7 +234,7 @@ public class Pop3Client : IDisposable {
     public async bool NoopAsync() {
         if (!this.open) { return false; }
         if (!await this.writeLine("NOOP")) { return false; }
-        string resp = await this.readResponse();
+        string? resp = await this.readResponse();
         return Pop3Client.IsOk(resp);
     }
 
@@ -242,22 +242,24 @@ public class Pop3Client : IDisposable {
     public async bool QuitAsync() {
         if (!this.open) { return true; }
         await this.writeLine("QUIT");
-        string resp = await this.readResponse();
+        string? resp = await this.readResponse();
         this.Close();
         return Pop3Client.IsOk(resp);
     }
 
     public void Close() {
         this.open = false;
-        if (this.tls != null) {
-            this.tls.Close();
+        TlsStream? ts = this.tls;
+        if (ts != null) {
+            ts.Close();
             this.tls = null;
         }
-        if (this.conn != null) {
-            this.conn.Close();
+        TcpClient? c = this.conn;
+        if (c != null) {
+            c.Close();
             this.conn = null;
         }
-        this.inbuf = null;
+        this.inbuf = new byte[0];
         this.inhead = 0;
         this.intail = 0;
         this.incap = 0;
@@ -267,7 +269,7 @@ public class Pop3Client : IDisposable {
         this.Close();
     }
 
-    public static bool IsOk(string resp) {
+    public static bool IsOk(string? resp) {
         return resp != null && resp.StartsWith("+OK");
     }
 
@@ -312,14 +314,16 @@ public class Pop3Client : IDisposable {
     }
 
     private async int fillMore() {
-        if (this.recvTmp == null) { this.recvTmp = new byte[16385]; }
-        if (this.tls != null) {
-            HttpDeadlineToken watch = (this.timeoutMs > 0 && this.conn != null)
-                ? HttpDeadline.Arm(this.conn.GetSocket(), this.timeoutMs)
+        if (this.recvTmp.Length == 0) { this.recvTmp = new byte[16385]; }
+        TlsStream? ts = this.tls;
+        TcpClient? c = this.conn;
+        if (ts != null) {
+            HttpDeadlineToken? watch = (this.timeoutMs > 0 && c != null)
+                ? HttpDeadline.Arm(c.GetSocket(), this.timeoutMs)
                 : null;
             int n = 0;
             try {
-                n = await this.tls.RecvBytesAsync(this.recvTmp, 0, 16384);
+                n = await ts.RecvBytesAsync(this.recvTmp, 0, 16384);
             } finally {
                 if (watch != null) { HttpDeadline.Disarm(watch); }
             }
@@ -330,8 +334,9 @@ public class Pop3Client : IDisposable {
             this.intail = this.intail + n;
             return n;
         }
+        if (c == null) { return 0; }
         this.ensureRoom(16384);
-        nint sock = this.conn.GetSocket();
+        nint sock = c.GetSocket();
         int n2 = this.timeoutMs > 0
             ? await Socket.RecvBytesAsync(sock, this.recvTmp, 16384, this.timeoutMs)
             : await Socket.RecvOv(sock, this.recvTmp, 16384);
@@ -342,7 +347,7 @@ public class Pop3Client : IDisposable {
         return n2;
     }
 
-    private async string readLineRaw() {
+    private async string? readLineRaw() {
         int scan = this.inhead;
         while (true) {
             while (scan + 1 < this.intail) {
@@ -363,19 +368,20 @@ public class Pop3Client : IDisposable {
         }
     }
 
-    private async string readResponse() {
-        string line = await this.readLineRaw();
+    private async string? readResponse() {
+        string? line = await this.readLineRaw();
         if (line == null) { return null; }
         this.lastResponse = line;
         return line;
     }
 
-    private async string readMultiLineAsync() {
+    private async string? readMultiLineAsync() {
         StringBuilder sb = new StringBuilder();
         int totalBytes = 0;
         while (true) {
-            string line = await this.readLineRaw();
-            if (line == null) { return null; }
+            string? rawLine = await this.readLineRaw();
+            if (rawLine == null) { return null; }
+            string line = rawLine;
             if (line == ".") { break; }
             if (line.Length >= 2 && (line[0] & 255) == 46 && (line[1] & 255) == 46) {
                 // Byte-unstuffing RFC 1939
@@ -401,10 +407,13 @@ public class Pop3Client : IDisposable {
     }
 
     private async int sendBytes(byte[] buf, int len) {
-        if (this.tls != null) {
-            return await this.tls.SendBytesAsync(buf, 0, len);
+        TlsStream? ts = this.tls;
+        if (ts != null) {
+            return await ts.SendBytesAsync(buf, 0, len);
         }
-        nint sock = this.conn.GetSocket();
+        TcpClient? c = this.conn;
+        if (c == null) { return 0; }
+        nint sock = c.GetSocket();
         return await Socket.SendBytesAsync(sock, buf, 0, len);
     }
 }

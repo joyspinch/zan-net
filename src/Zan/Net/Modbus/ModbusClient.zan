@@ -8,7 +8,7 @@ namespace Zan.Net.Modbus;
 // Modbus TCP 客户端（默认端口 502，协程友好）：按 MBAP 长度前缀重组帧并串行化单连接事务。
 // 寄存器值为 16 位（0..65535），地址为基于 0 的协议地址（"40001" 对应 0）。
 public class ModbusClient : IDisposable {
-    private TcpClient conn;
+    private TcpClient? conn;
     private int unitId;
     private int nextTid;
     private bool connected;
@@ -55,7 +55,7 @@ public class ModbusClient : IDisposable {
     // 关闭连接并安全唤醒所有排队等待的协程（幂等）。
     // 不在此处提前清 busy：仍在执行中的事务会在 finally 释放，唤醒的等待者见 closed=true 后直接退出。
     public void Close() {
-        TcpClient c = null;
+        TcpClient? c = null;
         lock (this.syncLock) {
             this.closed = true;
             this.connected = false;
@@ -79,7 +79,9 @@ public class ModbusClient : IDisposable {
         if (need <= 0) { return new byte[1]; }
         byte[] buf = new byte[need + 1];
         byte[] tmp = new byte[need + 1];
-        nint sock = this.conn.GetSocket();
+        TcpClient? c = this.conn;
+        if (c == null) { this.connected = false; return buf; }
+        nint sock = c.GetSocket();
         int got = 0;
         long startMs = Stopwatch.GetMilliseconds();
         while (got < need) {
@@ -108,7 +110,7 @@ public class ModbusClient : IDisposable {
     }
 
     private async bool AcquireLock() {
-        AsyncGate g = null;
+        AsyncGate? g = null;
         lock (this.syncLock) {
             if (this.closed || !this.connected) { return false; }
             if (!this.busy) {
@@ -183,7 +185,9 @@ public class ModbusClient : IDisposable {
         if (pduLen > 0) {
             Buffer.BlockCopy(pdu, 0, req, 7, pduLen);
         }
-        int _s = await this.conn.SendBytesAsync(req, 7 + pduLen);
+        TcpClient? c = this.conn;
+        if (c == null) { return this.FailFrame("not connected", false); }
+        int _s = await c.SendBytesAsync(req, 7 + pduLen);
 
         byte[] mbap = await ReadBytesAsync(7);
         if (!this.connected) {

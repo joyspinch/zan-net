@@ -9,8 +9,8 @@ namespace Zan.Net;
 public class SseHub : IDisposable {
     public List<SseConnection> conns = new List<SseConnection>();
     public nint sseLock = Mutex.Create();
-    public WsSharedBus sharedBus = null;
-    public WorkerSseConsumer busConsumer = null;
+    public WsSharedBus? sharedBus = null;
+    public WorkerSseConsumer? busConsumer = null;
 
     public void SseInit() {
         if (this.sseLock == 0) { this.sseLock = Mutex.Create(); }
@@ -33,15 +33,18 @@ public class SseHub : IDisposable {
 
     public void EnableSharedBus(string busName) {
         if (this.sharedBus != null) { return; }
-        this.sharedBus = new WsSharedBus(busName, 128);
-        if (this.sharedBus.IsAvailable()) {
-            this.busConsumer = new WorkerSseConsumer();
-            this.sharedBus.StartPolling(this.busConsumer);
+        WsSharedBus bus = new WsSharedBus(busName, 128);
+        this.sharedBus = bus;
+        if (bus.IsAvailable()) {
+            WorkerSseConsumer consumer = new WorkerSseConsumer();
+            this.busConsumer = consumer;
+            bus.StartPolling(consumer);
         }
     }
 
     public void DisableSharedBus() {
-        if (this.sharedBus != null) { this.sharedBus.Stop(); }
+        WsSharedBus? bus = this.sharedBus;
+        if (bus != null) { bus.Stop(); }
         this.sharedBus = null;
         this.busConsumer = null;
     }
@@ -55,8 +58,9 @@ public class SseHub : IDisposable {
         } finally {
             Mutex.Unlock(lk);
         }
-        if (this.sharedBus != null) {
-            this.sharedBus.OnConnChange(1);
+        WsSharedBus? bus = this.sharedBus;
+        if (bus != null) {
+            bus.OnConnChange(1);
         }
     }
 
@@ -74,8 +78,9 @@ public class SseHub : IDisposable {
         } finally {
             Mutex.Unlock(lk);
         }
-        if (this.sharedBus != null) {
-            this.sharedBus.OnConnChange(-1);
+        WsSharedBus? bus = this.sharedBus;
+        if (bus != null) {
+            bus.OnConnChange(-1);
         }
     }
 
@@ -91,8 +96,9 @@ public class SseHub : IDisposable {
     }
 
     public int ClusterConnCount() {
-        if (this.sharedBus != null && this.sharedBus.IsAvailable()) {
-            return this.sharedBus.GetTotalConnCount();
+        WsSharedBus? bus = this.sharedBus;
+        if (bus != null && bus.IsAvailable()) {
+            return bus.GetTotalConnCount();
         }
         return this.ConnCount();
     }
@@ -122,8 +128,9 @@ public class SseHub : IDisposable {
 
     public async int Broadcast(string eventName, string data) {
         int sent = await this.BroadcastLocal(eventName, data);
-        if (this.sharedBus != null && this.sharedBus.IsAvailable()) {
-            this.sharedBus.PublishChannel(eventName, data, data.Length);
+        WsSharedBus? bus = this.sharedBus;
+        if (bus != null && bus.IsAvailable()) {
+            bus.PublishChannel(eventName, data, data.Length);
         }
         return sent;
     }

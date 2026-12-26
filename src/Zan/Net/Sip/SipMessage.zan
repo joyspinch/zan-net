@@ -409,7 +409,7 @@ public class SipMessage {
     }
 
     // 解析线上消息；起始行不是 SIP 时返回 null（Buffer.IndexOf 直扫，零逐行子串）。
-    public static SipMessage Parse(string data) {
+    public static SipMessage? Parse(string data) {
         if (data == null || data.Length == 0) { return null; }
         int dlen = data.Length;
         Span<byte> db = new Span<byte>((nint)data, dlen);

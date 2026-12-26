@@ -428,9 +428,9 @@ public class IoPipe : IDisposable {
     public void Dispose() {
         if (this.disposed) { return; }
         this.disposed = true;
-        if (this.slab != null) {
+        if (this.slab.Length > 0) {
             SlabBufferPool.Return(this.slab);
-            this.slab = null;
+            this.slab = new byte[0];
         }
         this.dataPtr = (nint)0;
         this.rpos = 0;

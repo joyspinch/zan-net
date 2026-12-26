@@ -22,7 +22,7 @@ public class DownloadItem {
     // 解压/安装目标目录，"" = 下载完就算完。
     public string extractTo;
     // 自定义安装步骤，null = 按扩展名走默认解压。
-    public DownloadInstallFn installer;
+    public DownloadInstallFn? installer;
 
     // 内部构造：默认 https 443；经 FromUrl 使用。
     public DownloadItem() {
@@ -41,7 +41,7 @@ public class DownloadItem {
 
     // 从 `http(s)://host[:port]/path` 建一个条目；URL 解析不出
     // 主机时返回 null。
-    public static DownloadItem FromUrl(string url, string localPath) {
+    public static DownloadItem? FromUrl(string url, string localPath) {
         DownloadItem it = new DownloadItem();
         if (!it.SetUrl(url)) { return null; }
         it.localPath = localPath;
@@ -52,7 +52,7 @@ public class DownloadItem {
     // 拒绝畸形目标；HTTPS、私网和 loopback 的远程策略在真正建连前由
     // <see cref="ExternalTargetPolicy"/> 复核，这样离线模型 fixture 仍能解析本地 URL。
     public bool SetUrl(string url) {
-        ExternalTarget target = ExternalTarget.Parse(url);
+        ExternalTarget? target = ExternalTarget.Parse(url);
         if (target == null) { return false; }
         this.host = target.Host();
         this.port = target.Port();

@@ -12,8 +12,8 @@ namespace Zan.Net.Https;
 // 用法：
 // server.OnRequest(HandleRequest);
 public class HttpsServer : IDisposable {
-    public TcpListener listener;
-    public TlsContext tls;
+    public TcpListener? listener;
+    public TlsContext? tls;
     public string host;
     public int port;
     public bool running;
@@ -22,7 +22,7 @@ public class HttpsServer : IDisposable {
     public int maxRequestBytes;
     public int maxHeaderBytes;
     public int requestTimeoutMs;
-    public HttpRequestHandler requestHandler;
+    public HttpRequestHandler? requestHandler;
     private long lastConnTask;
 
     public HttpsServer(string host, int port) {
@@ -40,17 +40,17 @@ public class HttpsServer : IDisposable {
 
     // 从 PEM 证书链与 PEM 私钥创建 HTTPS 服务器；
     // 证书/私钥无法加载时返回 null。
-    public static HttpsServer Create(string host, int port, string certFile, string keyFile) {
-        TlsContext ctx = TlsContext.CreateServer(certFile, keyFile);
+    public static HttpsServer? Create(string host, int port, string certFile, string keyFile) {
+        TlsContext? ctx = TlsContext.CreateServer(certFile, keyFile);
         if (ctx == null) {
             return null;
         }
         HttpsServer server = new HttpsServer(host, port);
         server.tls = ctx;
         // The listener dispatches both versions; negotiate h2 before accepting its preface.
-        if (server.tls.alpnProtocols.Count == 0) {
-            server.tls.alpnProtocols.Add("h2");
-            server.tls.alpnProtocols.Add("http/1.1");
+        if (ctx.alpnProtocols.Count == 0) {
+            ctx.alpnProtocols.Add("h2");
+            ctx.alpnProtocols.Add("http/1.1");
         }
         return server;
     }
@@ -77,7 +77,8 @@ public class HttpsServer : IDisposable {
 
     // 启用 mTLS 客户端证书强制认证，并配置受信任客户端 CA 证书包。
     public HttpsServer RequireClientCertificate(string clientCaPemFile) {
-        if (this.tls == null || !this.tls.RequireClientCertificate(clientCaPemFile)) {
+        TlsContext? t = this.tls;
+        if (t == null || !t.RequireClientCertificate(clientCaPemFile)) {
             throw new ArgumentException("Invalid client CA certificate bundle");
         }
         return this;
@@ -93,12 +94,13 @@ public class HttpsServer : IDisposable {
     // 接受并处理连接。
     public async void Start() {
         Socket.Initialize();
-        this.listener = new TcpListener(this.host, this.port);
-        this.listener.Start();
+        TcpListener lst = new TcpListener(this.host, this.port);
+        this.listener = lst;
+        lst.Start();
         this.running = true;
 
         while (this.running) {
-            nint clientSock = await this.listener.AcceptAsync();
+            nint clientSock = await lst.AcceptAsync();
             if (clientSock >= 0) {
                 if (!this.TryAcquireConnectionSlot()) {
                     // 与 HttpServer 同闸：TLS 连接各持 SSL/BIO 与缓冲，
@@ -148,8 +150,9 @@ public class HttpsServer : IDisposable {
     // 下一条连接到达才会生效）。已建立的连接自然收尾。
     public void Stop() {
         this.running = false;
-        if (this.listener != null) {
-            this.listener.Stop();
+        TcpListener? lst = this.listener;
+        if (lst != null) {
+            lst.Stop();
         }
     }
 
@@ -160,15 +163,17 @@ public class HttpsServer : IDisposable {
     private async void HandleConnection(nint clientSock) {
         try {
             Socket.SetNonBlocking(clientSock);
-            TlsStream stream;
+            TlsContext? tlsCtx = this.tls;
+            if (tlsCtx == null) { return; }
+            TlsStream? stream;
             if (this.requestTimeoutMs > 0) {
-                stream = await TlsStream.AcceptAsync(this.tls, clientSock, this.requestTimeoutMs);
+                stream = await TlsStream.AcceptAsync(tlsCtx, clientSock, this.requestTimeoutMs);
             } else {
-                stream = await TlsStream.AcceptAsync(this.tls, clientSock);
+                stream = await TlsStream.AcceptAsync(tlsCtx, clientSock);
             }
             if (stream == null) { return; }
 
-            HttpDeadlineToken watch = HttpDeadline.Arm(clientSock, this.requestTimeoutMs);
+            HttpDeadlineToken? watch = HttpDeadline.Arm(clientSock, this.requestTimeoutMs);
             HttpFramer framer = HttpFramerTls.Create(stream);
             try {
                 Http1Writer writer = HttpFramerTls.CreateWriter(stream);

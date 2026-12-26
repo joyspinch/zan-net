@@ -31,11 +31,11 @@ public class NetworkInterface : IDisposable {
 
     // 主动释放适配器持有的字符串和地址条目。
     public void Dispose() {
-        name = null;
-        description = null;
-        macAddress = null;
+        name = "";
+        description = "";
+        macAddress = "";
         if (ipAddresses != null) { ipAddresses.Clear(); }
-        ipAddresses = null;
+        ipAddresses = new List<string>();
     }
 
     // 返回本机已知的所有适配器。

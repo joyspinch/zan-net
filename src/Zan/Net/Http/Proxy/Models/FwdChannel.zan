@@ -6,8 +6,8 @@ namespace Zan.Net.Http.Proxy;
 
 public class FwdChannel : IDisposable {
     public nint sock;
-    public TlsStream tls;
-    public TlsContext ctx;
+    public TlsStream? tls;
+    public TlsContext? ctx;
     public bool closed;
     private bool nonBlocking;
     // 明文接收的空闲截止（毫秒；0 = 不设限）。转发器实例级配置，
@@ -15,7 +15,7 @@ public class FwdChannel : IDisposable {
     public int idleMs;
 
     // 构造：用 OfSocket / OfTls 创建。
-    public FwdChannel(nint sock, TlsStream tls, TlsContext ctx, int idleMs) {
+    public FwdChannel(nint sock, TlsStream? tls, TlsContext? ctx, int idleMs) {
         this.sock = sock;
         this.tls = tls;
         this.ctx = ctx;
@@ -121,8 +121,9 @@ public class FwdChannel : IDisposable {
     // 本次到达的字节，最多 `max`；对端关闭或出错时为空串。
     public async string RecvAsync(int max) {
         if (this.closed) { return ""; }
-        if (this.tls != null) {
-            return await this.tls.RecvAsync(max);
+        TlsStream? t = this.tls;
+        if (t != null) {
+            return await t.RecvAsync(max);
         }
         // 明文路径按 idleMs 应用空闲截止（TLS 路径待带截止解密接口接入）。
         int idle = this.idleMs;
@@ -176,8 +177,9 @@ public class FwdChannel : IDisposable {
         HttpDeadlineToken? watch = HttpDeadline.Arm(this.sock, this.idleMs);
         try {
             int n;
-            if (this.tls != null) {
-                n = await this.tls.RecvBytesAsync(data, 0, want);
+            TlsStream? t = this.tls;
+            if (t != null) {
+                n = await t.RecvBytesAsync(data, 0, want);
             } else {
                 n = await Socket.RecvBytesAsync(this.sock, data, want);
             }
@@ -204,8 +206,9 @@ public class FwdChannel : IDisposable {
     public void Close() {
         if (this.closed) { return; }
         this.closed = true;
-        if (this.tls != null) {
-            this.tls.Close();
+        TlsStream? t = this.tls;
+        if (t != null) {
+            t.Close();
             this.tls = null;
         }
         if (this.sock >= 0) {
@@ -216,8 +219,9 @@ public class FwdChannel : IDisposable {
             Socket.Close(this.sock);
             this.sock = -1;
         }
-        if (this.ctx != null) {
-            this.ctx.Free();
+        TlsContext? c = this.ctx;
+        if (c != null) {
+            c.Free();
             this.ctx = null;
         }
     }

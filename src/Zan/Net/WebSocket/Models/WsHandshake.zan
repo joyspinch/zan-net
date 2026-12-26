@@ -216,7 +216,7 @@ public class WsHandshake {
     }
 
     // CSWSH Origin 防护：当服务端配置了允许的 Origin 白名单时，要求请求的 Origin 匹配其中之一（不区分 ASCII 大小写）。
-    public static bool IsOriginAllowed(HttpRequest req, List<string> allowedOrigins) {
+    public static bool IsOriginAllowed(HttpRequest req, List<string>? allowedOrigins) {
         if (allowedOrigins == null || allowedOrigins.Count == 0) { return true; }
         if (req == null) { return false; }
         string origin = req.GetHeader("Origin");

@@ -8,10 +8,10 @@ namespace Zan.Net.WebSocket.Secure;
 // 单条活跃 TLS WebSocket (wss://) 客户端连接上下文
 public class WssConnection : IDisposable {
     public nint sock;
-    public TlsStream stream;
+    public TlsStream? stream;
     public bool connected;
     // 协程安全发送锁：禁止跨 await 持有 OS Mutex，防止 M:N 调度切换线程导致死锁。
-    private AsyncRwLock sendLock;
+    private AsyncRwLock? sendLock;
     private byte[] sendScratch;
     private object disposeLock;
     private long lastSendTask;
@@ -73,7 +73,7 @@ public class WssConnection : IDisposable {
 
     internal async int SendEncodedAsync(byte[] encoded, int frameLen) {
         if (encoded == null || frameLen <= 0) { return -1; }
-        AsyncRwLock lk = this.sendLock;
+        AsyncRwLock? lk = this.sendLock;
         if (lk == null) { return -1; }
         if (!lk.TryEnterWrite()) { await lk.EnterWrite(); }
         try {
@@ -86,7 +86,7 @@ public class WssConnection : IDisposable {
 
     private async void FinishEncodedLockedAsync(AsyncRwLock lk, byte[] encoded, int frameLen, long sr) {
         try {
-            TlsStream st = this.stream;
+            TlsStream? st = this.stream;
             if (st == null) { return; }
             int offset = sr <= -2L ? (int)((-sr) - 2L) : (sr > 0L ? (int)sr : 0);
             if (offset == frameLen) {
@@ -104,10 +104,10 @@ public class WssConnection : IDisposable {
     // 广播热路径：优先非阻塞同步 TLS 加密直写（零协程分配）；仅遇锁竞争或部分写时退回异步协程。
     internal void SendPreEncodedFast(byte[] encoded, int frameLen) {
         if (!this.connected || encoded == null || frameLen <= 0) { return; }
-        AsyncRwLock lk = this.sendLock;
+        AsyncRwLock? lk = this.sendLock;
         if (lk == null) { return; }
         if (lk.TryEnterWrite()) {
-            TlsStream st = this.stream;
+            TlsStream? st = this.stream;
             if (st == null || !this.connected) {
                 lk.ExitWrite();
                 return;
@@ -133,22 +133,24 @@ public class WssConnection : IDisposable {
     }
 
     private async int SendEncodedLockedAsync(byte[] encoded, int frameLen) {
-        long sr = this.stream.TrySendBytesSyncRaw(encoded, 0, frameLen);
+        TlsStream? st = this.stream;
+        if (st == null) { return -1; }
+        long sr = st.TrySendBytesSyncRaw(encoded, 0, frameLen);
         if (sr == (long)frameLen) { return frameLen; }
         if (sr == -1L) { return -1; }
         int offset = sr <= -2L ? (int)((-sr) - 2L) : (sr > 0L ? (int)sr : 0);
         if (offset == frameLen) {
-            int flushed = await this.stream.SendBytesAsync(encoded, 0, 0);
+            int flushed = await st.SendBytesAsync(encoded, 0, 0);
             return flushed < 0 ? -1 : frameLen;
         }
         int rem = frameLen - offset;
-        int sent = await this.stream.SendBytesAsync(encoded, offset, rem);
+        int sent = await st.SendBytesAsync(encoded, offset, rem);
         return sent < 0 ? -1 : frameLen;
     }
 
     private async int SendRawTextFrameAsync(int opcode, string data, int len) {
         if (len < 0) { return -1; }
-        AsyncRwLock lk = this.sendLock;
+        AsyncRwLock? lk = this.sendLock;
         if (lk == null) { return -1; }
         if (!lk.TryEnterWrite()) { await lk.EnterWrite(); }
         try {
@@ -168,7 +170,7 @@ public class WssConnection : IDisposable {
 
     private async int SendRawBytesFrameAsync(int opcode, byte[] data, int len) {
         if (len < 0) { return -1; }
-        AsyncRwLock lk = this.sendLock;
+        AsyncRwLock? lk = this.sendLock;
         if (lk == null) { return -1; }
         if (!lk.TryEnterWrite()) { await lk.EnterWrite(); }
         try {
@@ -212,7 +214,7 @@ public class WssConnection : IDisposable {
     public async void PingAsync() {
         if (!this.connected) { return; }
         try {
-            int _r = await this.SendRawTextFrameAsync(WsOpcode.Ping, null, 0);
+            int _r = await this.SendRawTextFrameAsync(WsOpcode.Ping, "", 0);
         } catch (Exception ex) {
             this.connected = false;
         }
@@ -224,7 +226,7 @@ public class WssConnection : IDisposable {
         if (!this.connected) { return; }
         this.connected = false;
         try {
-            int _r = await this.SendRawTextFrameAsync(WsOpcode.Close, null, 0);
+            int _r = await this.SendRawTextFrameAsync(WsOpcode.Close, "", 0);
         } catch (Exception ex) {
             // best-effort: ignore non-fatal transport send/flush failure
         } finally {
@@ -244,7 +246,7 @@ public class WssConnection : IDisposable {
 
     public void Dispose() {
         this.connected = false;
-        TlsStream st = null;
+        TlsStream? st = null;
         nint s = -1;
         lock (this.disposeLock) {
             st = this.stream;
@@ -254,8 +256,9 @@ public class WssConnection : IDisposable {
         }
         if (st != null) { st.Close(); }
         if (Socket.IsValidHandle(s)) { Socket.Close(s); }
-        if (this.sendLock != null) {
-            this.sendLock.Close();
+        AsyncRwLock? sl = this.sendLock;
+        if (sl != null) {
+            sl.Close();
             this.sendLock = null;
         }
     }

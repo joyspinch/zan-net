@@ -63,10 +63,10 @@ public class KcpSession {
     private List<int> ackTs;
     private byte[] outBuf;
     private List<KcpSegment> segPool;
-    private KcpOutputFn output;
-    private KcpOutputFn directOutput;
+    private KcpOutputFn? output;
+    private KcpOutputFn? directOutput;
 
-    public KcpSession(int conv, KcpOutputFn outputFn) {
+    public KcpSession(int conv, KcpOutputFn? outputFn) {
         this.conv = conv;
         this.output = outputFn;
         this.sndWnd = WND_SND;
@@ -97,7 +97,7 @@ public class KcpSession {
     public int RttMs { get { return this.rxSrtt; } }
     public int Mtu { get { return this.mtu; } }
 
-    public void SetOutput(KcpOutputFn outputFn) {
+    public void SetOutput(KcpOutputFn? outputFn) {
         this.output = outputFn;
         this.directOutput = null;
     }
@@ -263,7 +263,7 @@ public class KcpSession {
     }
 
     // 接收一条完整重组后的可靠消息；无完整消息返回 null。
-    public byte[] Recv() {
+    public byte[]? Recv() {
         int peek = this.PeekSize();
         if (peek < 0) { return null; }
         bool recover = this.RcvQueueCount() >= this.rcvWnd;
@@ -573,14 +573,16 @@ public class KcpSession {
 
     private void EmitOutput(int len) {
         if (len <= 0) { return; }
-        if (this.directOutput != null) {
-            this.directOutput(this.outBuf, len);
+        KcpOutputFn? direct = this.directOutput;
+        if (direct != null) {
+            direct(this.outBuf, len);
             return;
         }
-        if (this.output == null) { return; }
+        KcpOutputFn? outFn = this.output;
+        if (outFn == null) { return; }
         byte[] pkt = new byte[len];
         Buffer.BlockCopy(this.outBuf, 0, pkt, 0, len);
-        this.output(pkt, len);
+        outFn(pkt, len);
     }
 
     private int EncodeHeader(int pos, int cmd, int frg, int wnd, int ts, int sn, int una, int len) {

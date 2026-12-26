@@ -22,7 +22,7 @@ public class UdpClient : IDisposable {
 
     // 创建绑定到本地地址和端口的 UDP 套接字。
     // 绑定失败（端口被占用等）返回 null。
-    public static UdpClient Bind(string host, int port) {
+    public static UdpClient? Bind(string host, int port) {
         UdpClient client = new UdpClient();
         client.host = host;
         client.port = port;

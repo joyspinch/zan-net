@@ -9,6 +9,7 @@ internal class FwdReader : IDisposable {
     public ByteBuffer buf;
     public byte[] recv;
     public bool eof;
+    private bool disposed;
     public int chunkBytes;
 
     // chunkBytes 为单批读取与转发的块大小（字节）。
@@ -22,14 +23,12 @@ internal class FwdReader : IDisposable {
     }
 
     public void Dispose() {
-        if (this.buf != null) {
-            this.buf.Free();
-            this.buf = null;
-        }
-        byte[]? r = this.recv;
-        if (r != null) {
-            HttpBufferPool.ReturnBytes(r);
-            this.recv = null;
+        if (this.disposed) { return; }
+        this.disposed = true;
+        this.buf.Free();
+        if (this.recv.Length > 0) {
+            HttpBufferPool.ReturnBytes(this.recv);
+            this.recv = new byte[0];
         }
     }
 

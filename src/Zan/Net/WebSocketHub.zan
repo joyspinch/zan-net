@@ -7,8 +7,8 @@ namespace Zan.Net;
 
 // WebSocket 业务连接中枢与广播 Hub 服务（面向对象化封装）
 public class WebSocketHub : IDisposable {
-    public WsSharedBus sharedBus = null;
-    public WorkerWsConsumer busConsumer = null;
+    public WsSharedBus? sharedBus = null;
+    public WorkerWsConsumer? busConsumer = null;
     public Dict<string, List<Connection>> channels = new Dict<string, List<Connection>>();
     public nint chanLock = Mutex.Create();
     public Dict<int, WsLink> conns = new Dict<int, WsLink>();
@@ -38,15 +38,18 @@ public class WebSocketHub : IDisposable {
 
     public void EnableSharedBus(string busName) {
         if (this.sharedBus != null) { return; }
-        this.sharedBus = new WsSharedBus(busName, 128);
-        if (this.sharedBus.IsAvailable()) {
-            this.busConsumer = new WorkerWsConsumer();
-            this.sharedBus.StartPolling(this.busConsumer);
+        WsSharedBus bus = new WsSharedBus(busName, 128);
+        this.sharedBus = bus;
+        if (bus.IsAvailable()) {
+            WorkerWsConsumer consumer = new WorkerWsConsumer();
+            this.busConsumer = consumer;
+            bus.StartPolling(consumer);
         }
     }
 
     public void DisableSharedBus() {
-        if (this.sharedBus != null) { this.sharedBus.Stop(); }
+        WsSharedBus? bus = this.sharedBus;
+        if (bus != null) { bus.Stop(); }
         this.sharedBus = null;
         this.busConsumer = null;
     }
@@ -112,9 +115,9 @@ public class WebSocketHub : IDisposable {
         Mutex.Lock(lk);
         try {
             int id = conn.GetId();
-            List<string> emptyChannels = null;
+            List<string>? emptyChannels = null;
             foreach (string ch in this.channels) {
-                List<Connection> list = null;
+                List<Connection> list;
                 if (this.channels.TryGetValue(ch, out list) && list != null) {
                     WebSocketHub.RemoveConnFromList(list, id);
                     if (list.Count == 0) {
@@ -147,8 +150,9 @@ public class WebSocketHub : IDisposable {
         } finally {
             Mutex.Unlock(lk);
         }
-        if (this.sharedBus != null) {
-            this.sharedBus.OnConnChange(1);
+        WsSharedBus? bus = this.sharedBus;
+        if (bus != null) {
+            bus.OnConnChange(1);
         }
     }
 
@@ -158,11 +162,12 @@ public class WebSocketHub : IDisposable {
         Mutex.Lock(lk);
         try {
             int id = conn.GetId();
-            WsLink link = null;
+            WsLink link;
             if (this.conns.TryGetValue(id, out link)) {
                 link.Unlock();
-                while (link.waiters != null && link.waiters.Count() > 0) {
-                    AsyncGate g = link.waiters.Dequeue();
+                Queue<AsyncGate>? lw = link.waiters;
+                while (lw != null && lw.Count() > 0) {
+                    AsyncGate g = lw.Dequeue();
                     g.Signal();
                 }
                 this.conns.Remove(id);
@@ -171,19 +176,20 @@ public class WebSocketHub : IDisposable {
             Mutex.Unlock(lk);
         }
         this.LeaveAllChannels(conn);
-        if (this.sharedBus != null) {
-            this.sharedBus.OnConnChange(-1);
+        WsSharedBus? bus = this.sharedBus;
+        if (bus != null) {
+            bus.OnConnChange(-1);
         }
     }
 
-    public WsLink LinkOf(int id) {
+    public WsLink? LinkOf(int id) {
         this.RegInit();
         nint lk = this.regLock;
         Mutex.Lock(lk);
         try {
-            WsLink found = null;
-            this.conns.TryGetValue(id, out found);
-            return found;
+            WsLink found;
+            if (this.conns.TryGetValue(id, out found)) { return found; }
+            return null;
         } finally {
             Mutex.Unlock(lk);
         }
@@ -201,8 +207,9 @@ public class WebSocketHub : IDisposable {
     }
 
     public int ClusterConnCount() {
-        if (this.sharedBus != null && this.sharedBus.IsAvailable()) {
-            return this.sharedBus.GetTotalConnCount();
+        WsSharedBus? bus = this.sharedBus;
+        if (bus != null && bus.IsAvailable()) {
+            return bus.GetTotalConnCount();
         }
         return this.ConnCount();
     }

@@ -40,7 +40,7 @@ public static class SlabBufferPool {
         return minSize;
     }
 
-    private static byte[] PopLast(List<byte[]> list) {
+    private static byte[]? PopLast(List<byte[]> list) {
         int n = list.Count;
         if (n == 0) { return null; }
         byte[] slab = list[n - 1];
@@ -48,7 +48,7 @@ public static class SlabBufferPool {
         return slab;
     }
 
-    private static byte[] TryPopStripe(SlabPoolStripe stripe, int sizeClass) {
+    private static byte[]? TryPopStripe(SlabPoolStripe stripe, int sizeClass) {
         lock (stripe) {
             if (sizeClass == SlabBufferPool.Slab4K) {
                 return SlabBufferPool.PopLast(stripe.pool4k);
@@ -78,7 +78,7 @@ public static class SlabBufferPool {
         SlabPoolStripe[] st = SlabBufferPool.stripes;
         if (st != null) {
             int idx = SlabBufferPool.StripeIndex();
-            byte[] hit = SlabBufferPool.TryPopStripe(st[idx], sizeClass);
+            byte[]? hit = SlabBufferPool.TryPopStripe(st[idx], sizeClass);
             if (hit != null) { return hit; }
             hit = SlabBufferPool.TryPopStripe(st[(idx + 1) & 15], sizeClass);
             if (hit != null) { return hit; }

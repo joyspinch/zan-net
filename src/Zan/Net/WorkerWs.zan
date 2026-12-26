@@ -78,7 +78,7 @@ public class WorkerWs {
         WorkerWs.defaultHub.ConnRemove(conn);
     }
 
-    public static WsLink LinkOf(int id) {
+    public static WsLink? LinkOf(int id) {
         return WorkerWs.defaultHub.LinkOf(id);
     }
 
@@ -92,8 +92,8 @@ public class WorkerWs {
 
     // 按连接 id 取在线连接；不存在（已断开）返回 null。
     // 用于定时器等无引用上下文里找回连接后 WorkerWs.Push(conn, ...)。
-    public static Connection ConnById(int id) {
-        WsLink link = WorkerWs.LinkOf(id);
+    public static Connection? ConnById(int id) {
+        WsLink? link = WorkerWs.LinkOf(id);
         if (link == null) { return null; }
         return link.conn;
     }
@@ -107,8 +107,11 @@ public class WorkerWs {
         int sent = 0;
         int j = 0;
         while (j < snap.Count) {
-            bool ok = await WorkerWs.Push(snap[j].conn, data);
-            if (ok) { sent = sent + 1; }
+            Connection? lc = snap[j].conn;
+            if (lc != null) {
+                bool ok = await WorkerWs.Push(lc, data);
+                if (ok) { sent = sent + 1; }
+            }
             j = j + 1;
         }
         return sent;
@@ -118,8 +121,9 @@ public class WorkerWs {
     // 本进程连接立即本地推送，其他 Worker 进程经 SharedTable 环形总线接收后推送。
     public static async int Broadcast(string data) {
         int sent = await WorkerWs.BroadcastLocal(data);
-        if (WorkerWs.sharedBus != null && WorkerWs.sharedBus.IsAvailable()) {
-            WorkerWs.sharedBus.PublishBroadcast(data, data.Length);
+        WsSharedBus? bus = WorkerWs.sharedBus;
+        if (bus != null && bus.IsAvailable()) {
+            bus.PublishBroadcast(data, data.Length);
         }
         return sent;
     }
@@ -149,8 +153,9 @@ public class WorkerWs {
     // 跨 Worker 向加入指定频道/房间的所有在线连接广播 Text 帧。
     public static async int BroadcastTo(string channel, string data) {
         int sent = await WorkerWs.BroadcastToLocal(channel, data);
-        if (WorkerWs.sharedBus != null && WorkerWs.sharedBus.IsAvailable()) {
-            WorkerWs.sharedBus.PublishChannel(channel, data, data.Length);
+        WsSharedBus? bus = WorkerWs.sharedBus;
+        if (bus != null && bus.IsAvailable()) {
+            bus.PublishChannel(channel, data, data.Length);
         }
         return sent;
     }
@@ -158,12 +163,13 @@ public class WorkerWs {
     // 精准向指定连接 ID 发送消息。若该连接在本进程则立即发送；
     // 若在集群其他 Worker 进程，则经 SharedTable 路由至目标进程发送。
     public static async bool PushTo(int connId, string data) {
-        Connection localConn = WorkerWs.ConnById(connId);
+        Connection? localConn = WorkerWs.ConnById(connId);
         if (localConn != null) {
             return await WorkerWs.Push(localConn, data);
         }
-        if (WorkerWs.sharedBus != null && WorkerWs.sharedBus.IsAvailable()) {
-            WorkerWs.sharedBus.PublishDirect(connId, data, data.Length);
+        WsSharedBus? bus = WorkerWs.sharedBus;
+        if (bus != null && bus.IsAvailable()) {
+            bus.PublishDirect(connId, data, data.Length);
             return true;
         }
         return false;
@@ -176,7 +182,7 @@ public class WorkerWs {
         } else if (targetType == 1) {
             await WorkerWs.BroadcastToLocal(channel, payload);
         } else if (targetType == 2) {
-            Connection c = WorkerWs.ConnById(targetId);
+            Connection? c = WorkerWs.ConnById(targetId);
             if (c != null) {
                 await WorkerWs.Push(c, payload);
             }
@@ -187,9 +193,12 @@ public class WorkerWs {
         await link.LockAsync();
         try {
             if (c.IsClosed()) { return false; }
+            WsWriter? w = link.writer;
+            TcpClient? cl = link.client;
+            if (w == null || cl == null) { return false; }
             byte[] encoded = frame.Encode();
-            link.writer.Append(encoded, WsFrame.HeaderLen(len) + len);
-            int n = await link.writer.Flush(link.client);
+            w.Append(encoded, WsFrame.HeaderLen(len) + len);
+            int n = await w.Flush(cl);
             if (n < 0) {
                 c.Close();
                 return false;
@@ -203,7 +212,7 @@ public class WorkerWs {
 
     // 推送一条服务端 Text 帧（可从任意回调上下文调用）；已关闭或未升级返回 false。
     public static async bool Push(Connection c, string data) {
-        WsLink link = WorkerWs.LinkOf(c.GetId());
+        WsLink? link = WorkerWs.LinkOf(c.GetId());
         if (link == null || c.IsClosed()) { return false; }
         int len = data != null ? data.Length : 0;
         return await WorkerWs.SendFrame(c, link, WsFrame.RawFrame(WsOpcode.Text, data != null ? data : "", len), len);
@@ -211,7 +220,7 @@ public class WorkerWs {
 
     // 二进制 push：data 可含 NUL，len 为精确字节数（不做 strlen）。
     public static async bool PushBinary(Connection c, string data, int len) {
-        WsLink link = WorkerWs.LinkOf(c.GetId());
+        WsLink? link = WorkerWs.LinkOf(c.GetId());
         if (link == null || c.IsClosed()) { return false; }
         return await WorkerWs.SendFrame(c, link, WsFrame.RawFrame(WsOpcode.Binary, data, len), len);
     }
@@ -219,7 +228,7 @@ public class WorkerWs {
     // 原始字节数组 push：零中转字符串拷贝与二进制安全。
     public static async bool PushBinary(Connection c, byte[] data, int offset, int len) {
         if (data == null || offset < 0 || len <= 0 || offset + len > data.Length) { return false; }
-        WsLink link = WorkerWs.LinkOf(c.GetId());
+        WsLink? link = WorkerWs.LinkOf(c.GetId());
         if (link == null || c.IsClosed()) { return false; }
         return await WorkerWs.SendFrame(c, link, WsFrame.RawBytes(WsOpcode.Binary, data, offset, len), len);
     }
@@ -245,18 +254,19 @@ public class WorkerWs {
         // A plain HTTP connection passes ownership of both the framer and
         // socket to ServeFramedCore. The worker slot stays ours either way.
         bool handedToHttp = false;
-        HttpFramer framer = null;
-        HttpDeadlineToken watch = null;
-        Connection conn = null;
+        HttpFramer? framer = null;
+        HttpDeadlineToken? watch = null;
+        Connection? conn = null;
         bool attached = false;
         try {
             watch = HttpDeadline.Arm(clientSock, w.requestTimeout);
-            framer = HttpFramer.Create(clientSock);
-            int headerEnd = await framer.ReadHead(w.maxHeaderBytes);
+            HttpFramer f = HttpFramer.Create(clientSock);
+            framer = f;
+            int headerEnd = await f.ReadHead(w.maxHeaderBytes);
             HttpDeadline.Disarm(watch);
             watch = null;
             if (headerEnd <= 0) { return; }
-            HttpRequest req = HttpRequest.Parse(framer.Head(headerEnd), headerEnd);
+            HttpRequest req = HttpRequest.Parse(f.Head(headerEnd), headerEnd);
             bool wantsUpgrade = req.HasHeader("Sec-WebSocket-Key")
                 || req.HasHeader("Upgrade")
                 || req.HasHeader("Sec-WebSocket-Version")
@@ -270,7 +280,7 @@ public class WorkerWs {
 
             if (!wantsUpgrade && req.parseStatus == 0) {
                 handedToHttp = true;
-                await HttpServer.ServeFramed(clientSock, w.RequestHandler(), framer,
+                await HttpServer.ServeFramed(clientSock, w.RequestHandler(), f,
                     w.maxHeaderBytes, w.maxRequestBytes, w.requestTimeout);
                 return;
             }
@@ -296,31 +306,32 @@ public class WorkerWs {
             int sent = await client.SendAsync(hsText);
             if (sent != hsText.Length) { return; }
 
-            conn = w.NewConnection(clientSock);
+            Connection c = w.NewConnection(clientSock);
+            conn = c;
 
             WsReader reader = new WsReader(clientSock);
-            int afterHead = framer.Pending() - headerEnd;
+            int afterHead = f.Pending() - headerEnd;
             if (afterHead > 0) {
-                reader.Prime(framer.Slice(headerEnd, afterHead), afterHead);
+                reader.Prime(f.Slice(headerEnd, afterHead), afterHead);
             }
-            framer.Dispose();
+            f.Dispose();
             WsWriter writer = new WsWriter();
             framer = null;
             // Register before onOpen so the callback can immediately use Push.
-            WorkerWs.Attach(conn, writer, client);
+            WorkerWs.Attach(c, writer, client);
             attached = true;
             ConnectionHandler? onUp = w.OpenHandler();
             if (onUp != null) {
-                try { await onUp(conn); }
+                try { await onUp(c); }
                 catch (Exception failure) { w.NoteCallbackFailure("onConnect", failure); return; }
                 catch { w.NoteCallbackFailure("onConnect"); return; }
             }
-            await WorkerWs.ServeMessages(w, client, conn, reader, writer);
+            await WorkerWs.ServeMessages(w, client, c, reader, writer);
         } catch (Exception failure) {
             w.NoteCallbackFailure("connection", failure);
         } finally {
             HttpDeadline.Disarm(watch);
-            if (attached) {
+            if (attached && conn != null) {
                 conn.Close();
                 WorkerWs.ConnRemove(conn);
             }
@@ -330,7 +341,7 @@ public class WorkerWs {
             }
             w.DropConn();
             ConnectionCloseHandler? onDown = w.onClose;
-            if (attached && onDown != null) {
+            if (attached && conn != null && onDown != null) {
                 try { await onDown(conn); }
                 catch (Exception failure) { w.NoteCallbackFailure("onClose", failure); }
                 catch { w.NoteCallbackFailure("onClose"); }

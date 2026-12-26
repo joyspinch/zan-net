@@ -57,14 +57,14 @@ public class NtpClient {
     }
 
     // 发送 SNTP 请求并返回类型化 DateTime 结构（UTC），失败时返回 null。
-    public static async DateTime QueryDateTimeAsync(string host, int port, int timeoutMs) {
+    public static async DateTime? QueryDateTimeAsync(string host, int port, int timeoutMs) {
         long secs = await NtpClient.QueryAsync(host, port, timeoutMs);
         if (secs < 0) { return null; }
         return new DateTime(secs);
     }
 
     // 发送 SNTP 请求并返回类型化 DateTime 结构（UTC），默认端口 123 与 3000ms 超时。
-    public static async DateTime QueryDateTimeAsync(string host) {
+    public static async DateTime? QueryDateTimeAsync(string host) {
         return await NtpClient.QueryDateTimeAsync(host, 123, 3000);
     }
 }

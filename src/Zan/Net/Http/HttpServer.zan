@@ -515,17 +515,24 @@ public class HttpServer : IDisposable {
                     } else if (stage == 2 && binBuf != null) {
                         sent = await HttpServer.FinishViewSendAsync(writer,
                             StringView.FromBytes(binBuf, 0, wireTotal), wireAlreadySent);
-                    } else if (stage == 3 && finalResp.bodyBytes != null) {
-                        sent = await HttpServer.FinishLargeBinaryAsync(writer, useSb.AsView(),
-                            wireAlreadySent, finalResp.bodyBytes, finalResp.BodyLength());
-                    } else if (stage == 4 && finalResp.bodyBytes != null) {
-                        sent = await HttpServer.FinishViewSendAsync(writer,
-                            StringView.FromBytes(finalResp.bodyBytes, 0, finalResp.BodyLength()),
-                            wireAlreadySent);
+                    } else if (stage == 3) {
+                        byte[]? bodyBytes = finalResp.bodyBytes;
+                        if (bodyBytes != null) {
+                            sent = await HttpServer.FinishLargeBinaryAsync(writer, useSb.AsView(),
+                                wireAlreadySent, bodyBytes, finalResp.BodyLength());
+                        }
+                    } else if (stage == 4) {
+                        byte[]? bodyBytes4 = finalResp.bodyBytes;
+                        if (bodyBytes4 != null) {
+                            sent = await HttpServer.FinishViewSendAsync(writer,
+                                StringView.FromBytes(bodyBytes4, 0, finalResp.BodyLength()),
+                                wireAlreadySent);
+                        }
                     } else if (stage == 5) {
-                        if (binBuf == null) { binBuf = HttpBufferPool.RentBytes(65536); }
+                        byte[] useBin = binBuf != null ? binBuf : HttpBufferPool.RentBytes(65536);
+                        binBuf = useBin;
                         sent = await HttpServer.WriteChunkedHttp1ResponseAsync(writer, finalResp,
-                            request, useSb, binBuf);
+                            request, useSb, useBin);
                     }
                     if (useSb.Length > 131072) {
                         HttpBufferPool.Return(useSb);

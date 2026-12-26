@@ -30,7 +30,7 @@ public class ModbusRtuFrame {
         return frame;
     }
 
-    public static ModbusRtuFrame TryDecode(byte[] frame) {
+    public static ModbusRtuFrame? TryDecode(byte[]? frame) {
         if (frame == null || frame.Length < 4) { return null; }
         if (!ModbusCrc16.Verify(frame)) { return null; }
         int pduLen = frame.Length - 3;

@@ -7,7 +7,7 @@ namespace Zan.Net.Mqtt;
 // 跨进程共享内存环形缓冲区。仅同步访问映射，投递与等待均在锁外。
 [ThreadSafe]
 public class MqttSharedBus : IDisposable {
-    private SharedTable busTable;
+    private SharedTable? busTable;
     private int ringCapacity;
     private long lastReadSeq;
     private long pollGeneration;
@@ -16,9 +16,9 @@ public class MqttSharedBus : IDisposable {
     private int pid;
 
     public MqttSharedBus(MqttBroker broker, string name, int ringCapacity) {
+        this.broker = broker;
         if (broker == null || name == null || name.Length == 0 ||
             ringCapacity <= 0 || ringCapacity > 1073741824 - 16) { return; }
-        this.broker = broker;
         this.ringCapacity = ringCapacity;
         this.pid = ProcessHost.Pid();
         this.InitTable(name);
@@ -26,22 +26,24 @@ public class MqttSharedBus : IDisposable {
 
     private bool OpenExisting(string name) {
         SharedTable table = SharedTable.Open(name);
+        bool owned = true;
         try {
             if (!table.IsOpen()) { return false; }
             if (table.Capacity() < this.ringCapacity + 1 || table.ColumnCount() != 5 || table.KeyBytes() != 32) {
                 return false;
             }
             this.busTable = table;
-            table = null;
+            owned = false;
             return true;
         } finally {
-            if (table != null) { table.Close(); }
+            if (owned) { table.Close(); }
         }
     }
 
     private void InitTable(string name) {
         if (this.OpenExisting(name)) { return; }
         SharedTable table = new SharedTable(name, this.ringCapacity + 16);
+        bool owned = true;
         try {
             table.KeySize(32);
             table.ColumnString("topic", 128);
@@ -51,11 +53,11 @@ public class MqttSharedBus : IDisposable {
             table.ColumnInt("srcPid");
             if (table.Create()) {
                 this.busTable = table;
-                table = null;
+                owned = false;
                 return;
             }
         } finally {
-            if (table != null) { table.Close(); }
+            if (owned) { table.Close(); }
         }
         // 另一进程可能抢先建表。
         this.OpenExisting(name);
@@ -70,7 +72,7 @@ public class MqttSharedBus : IDisposable {
         if (topic == null || topic.Length == 0 || topic.Length >= 128 || payload == null ||
             payloadLen < 0 || payloadLen > payload.Length || payload.Length >= 2048) { return; }
         lock (this) {
-            SharedTable table = this.busTable;
+            SharedTable? table = this.busTable;
             if (table == null) { return; }
             long seq = table.Increment("bus_meta", "seq", 1);
             if (seq <= 0) { return; }
@@ -86,8 +88,9 @@ public class MqttSharedBus : IDisposable {
     public void StartPolling() {
         long gen = 0L;
         lock (this) {
-            if (this.polling || this.busTable == null) { return; }
-            this.lastReadSeq = this.busTable.GetInt("bus_meta", "seq");
+            SharedTable? bt = this.busTable;
+            if (this.polling || bt == null) { return; }
+            this.lastReadSeq = bt.GetInt("bus_meta", "seq");
             this.pollGeneration = this.pollGeneration + 1L;
             this.polling = true;
             gen = this.pollGeneration;
@@ -97,11 +100,11 @@ public class MqttSharedBus : IDisposable {
 
     // -1 停止，0 等下一轮，1 继续。读前读后核对槽序号，避免取到被覆盖的消息。
     private int ReadNext(long gen, out string topic, out string payload, out int length) {
-        topic = null;
-        payload = null;
+        topic = "";
+        payload = "";
         length = 0;
         lock (this) {
-            SharedTable table = this.busTable;
+            SharedTable? table = this.busTable;
             if (!this.polling || this.pollGeneration != gen || table == null) { return -1; }
             long head = table.GetInt("bus_meta", "seq");
             if (head <= this.lastReadSeq) { return 0; }
@@ -164,7 +167,7 @@ public class MqttSharedBus : IDisposable {
     }
 
     public void Dispose() {
-        SharedTable table = null;
+        SharedTable? table = null;
         lock (this) {
             this.polling = false;
             table = this.busTable;

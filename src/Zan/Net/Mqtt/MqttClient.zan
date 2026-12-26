@@ -8,12 +8,12 @@ namespace Zan.Net.Mqtt;
 
 // MQTT v3.1.1 客户端（支持全双工、并发发布与协程安全收发）。
 public class MqttClient : IDisposable {
-    private TcpClient conn;
-    private TlsStream tls;
-    private TlsContext tlsCtx;
+    private TcpClient? conn;
+    private TlsStream? tls;
+    private TlsContext? tlsCtx;
     private bool useTls;
     private bool verifyTls;
-    private MqttReader reader;
+    private MqttReader? reader;
     private string clientId;
     private string host;
     private int port;
@@ -53,8 +53,10 @@ public class MqttClient : IDisposable {
         this.username = "";
         this.password = "";
         this.lastReturnCode = 0;
+        this.conn = null;
         this.tls = null;
         this.tlsCtx = null;
+        this.reader = null;
         this.useTls = false;
         this.verifyTls = true;
         this.pendingPackets = new List<MqttPacket>();
@@ -68,7 +70,8 @@ public class MqttClient : IDisposable {
 
     // 查询当前底层传输是否处于 TLS 加密中（MQTTS）。
     public bool IsTlsActive() {
-        return this.tls != null && this.tls.IsConnected();
+        TlsStream? ts = this.tls;
+        return ts != null && ts.IsConnected();
     }
 
     // 设置客户端连接鉴权凭据（用户名/密码，RFC/OASIS MQTT v3.1.1 §3.1.3.4-§3.1.3.5）
@@ -115,7 +118,7 @@ public class MqttClient : IDisposable {
     }
 
     private async bool AcquireSendAsync() {
-        AsyncGate g = null;
+        AsyncGate? gOpt = null;
         lock (this.stateLock) {
             if (!this.connected || this.conn == null) {
                 return false;
@@ -124,9 +127,11 @@ public class MqttClient : IDisposable {
                 this.sendBusy = true;
                 return true;
             }
-            g = new AsyncGate();
-            this.sendWaiters.Enqueue(g);
+            gOpt = new AsyncGate();
+            this.sendWaiters.Enqueue(gOpt);
         }
+        if (gOpt == null) { return false; }
+        AsyncGate g = gOpt;
 
         try {
             await g.Wait();
@@ -166,10 +171,12 @@ public class MqttClient : IDisposable {
         try {
             int sent = -1;
             if (this.connected) {
-                if (this.tls != null) {
-                    sent = await this.tls.SendBytesAsync(packet, length);
-                } else if (this.conn != null) {
-                    sent = await this.conn.SendBytesAsync(packet, length);
+                TlsStream? ts = this.tls;
+                TcpClient? tc = this.conn;
+                if (ts != null) {
+                    sent = await ts.SendBytesAsync(packet, length);
+                } else if (tc != null) {
+                    sent = await tc.SendBytesAsync(packet, length);
                 }
             }
             return sent;
@@ -190,7 +197,7 @@ public class MqttClient : IDisposable {
     }
 
     private async bool AcquireRecvAsync() {
-        AsyncGate g = null;
+        AsyncGate? gOpt = null;
         lock (this.stateLock) {
             if (!this.connected || this.conn == null) {
                 return false;
@@ -199,9 +206,11 @@ public class MqttClient : IDisposable {
                 this.recvBusy = true;
                 return true;
             }
-            g = new AsyncGate();
-            this.recvWaiters.Enqueue(g);
+            gOpt = new AsyncGate();
+            this.recvWaiters.Enqueue(gOpt);
         }
+        if (gOpt == null) { return false; }
+        AsyncGate g = gOpt;
 
         try {
             await g.Wait();
@@ -257,16 +266,15 @@ public class MqttClient : IDisposable {
     }
 
     // 从待处理缓冲队列中原子弹出满足期望的报文。
-    private MqttPacket PopPending(int expectedType, int expectedPid) {
+    private MqttPacket? PopPending(int expectedType, int expectedPid) {
         lock (this.stateLock) {
-            if (this.pendingPackets == null || this.pendingHead >= this.pendingPackets.Count) {
+            if (this.pendingHead >= this.pendingPackets.Count) {
                 return null;
             }
             for (int i = this.pendingHead; i < this.pendingPackets.Count; i = i + 1) {
                 MqttPacket pkt = this.pendingPackets[i];
                 if (this.MatchPacket(pkt, expectedType, expectedPid)) {
                     if (i == this.pendingHead) {
-                        this.pendingPackets[i] = null;
                         this.pendingHead = this.pendingHead + 1;
                         if (this.pendingHead >= this.pendingPackets.Count) {
                             this.pendingPackets.Clear();
@@ -303,7 +311,6 @@ public class MqttClient : IDisposable {
             }
             if (this.pendingPackets.Count - this.pendingHead >= 1024) {
                 // 待处理缓冲上限（1024条），淘汰最旧的未消费报文，防止长连接内存无界泄漏
-                this.pendingPackets[this.pendingHead] = null;
                 this.pendingHead = this.pendingHead + 1;
                 if (this.pendingHead >= 512) {
                     this.CompactPendingLocked();
@@ -349,9 +356,9 @@ public class MqttClient : IDisposable {
     // 等待指定类型与 PID 的控制报文（如 PUBACK / SUBACK / UNSUBACK / PUBREC / PUBCOMP）。
     // 在等待过程中，如果收到 PUBLISH 或其他协程的 ACK，将其暂存到 pendingPackets 队列中，
     // 防止在确认到达之前丢失并发下发的业务消息；收到 PINGREQ 自动回 PINGRESP。
-    private async MqttPacket DrainExpectedPacketAsync(int expectedType, int expectedPid) {
+    private async MqttPacket? DrainExpectedPacketAsync(int expectedType, int expectedPid) {
         while (this.connected) {
-            MqttPacket cached = this.PopPending(expectedType, expectedPid);
+            MqttPacket? cached = this.PopPending(expectedType, expectedPid);
             if (cached != null) {
                 return cached;
             }
@@ -366,11 +373,12 @@ public class MqttClient : IDisposable {
                     return cached;
                 }
 
-                if (this.reader == null) {
+                MqttReader? rd = this.reader;
+                if (rd == null) {
                     return null;
                 }
 
-                MqttPacket pkt = await this.reader.ReadPacketAsync();
+                MqttPacket? pkt = await rd.ReadPacketAsync();
                 if (pkt == null) {
                     lock (this.stateLock) {
                         this.connected = false;
@@ -453,22 +461,24 @@ public class MqttClient : IDisposable {
         }
         mqtt.SetCredentials(username, password);
 
-        mqtt.conn = await TcpClient.ConnectAsync(host, port);
+        TcpClient? tc = await TcpClient.ConnectAsync(host, port);
         // 连接失败/超时保持 connected=false 由调用方检查。
-        if (mqtt.conn == null) { return mqtt; }
+        if (tc == null) { return mqtt; }
+        mqtt.conn = tc;
 
         try {
-            mqtt.reader = new MqttReader(mqtt.conn.GetSocket());
+            MqttReader rd = new MqttReader(tc.GetSocket());
+            mqtt.reader = rd;
 
             byte[] packet = mqtt.BuildConnectPacket();
-            int sent = await mqtt.conn.SendBytesAsync(packet, packet.Length);
+            int sent = await tc.SendBytesAsync(packet, packet.Length);
             if (sent <= 0) {
                 return mqtt;
             }
 
             // CONNACK：固定头（2 字节）+ 可变头（2 字节）；
             // body 的第 2 字节为连接返回码（0 = 已接受，4 = 用户名/密码错误，5 = 未授权）。
-            MqttPacket ack = await mqtt.reader.ReadPacketAsync();
+            MqttPacket? ack = await rd.ReadPacketAsync();
             if (ack == null || ack.packetType != MqttPacketType.CONNACK) {
                 return mqtt;
             }
@@ -514,29 +524,32 @@ public class MqttClient : IDisposable {
         }
         mqtt.SetCredentials(username, password);
 
-        mqtt.conn = await TcpClient.ConnectAsync(host, port);
-        if (mqtt.conn == null) { return mqtt; }
+        TcpClient? tc = await TcpClient.ConnectAsync(host, port);
+        if (tc == null) { return mqtt; }
+        mqtt.conn = tc;
 
         try {
-            mqtt.tlsCtx = TlsContext.CreateClient();
+            TlsContext ctx = TlsContext.CreateClient();
+            mqtt.tlsCtx = ctx;
             if (!verifyCert) {
-                mqtt.tlsCtx.DisableVerify();
+                ctx.DisableVerify();
             }
-            TlsStream ts = await TlsStream.ConnectAsync(mqtt.tlsCtx, mqtt.conn.GetSocket(), host, 10000);
+            TlsStream? ts = await TlsStream.ConnectAsync(ctx, tc.GetSocket(), host, 10000);
             if (ts == null) {
                 return mqtt;
             }
             mqtt.tls = ts;
-            mqtt.reader = new MqttReader(mqtt.conn.GetSocket());
-            mqtt.reader.SetTls(ts);
+            MqttReader rd = new MqttReader(tc.GetSocket());
+            mqtt.reader = rd;
+            rd.SetTls(ts);
 
             byte[] packet = mqtt.BuildConnectPacket();
-            int sent = await mqtt.tls.SendBytesAsync(packet, packet.Length);
+            int sent = await ts.SendBytesAsync(packet, packet.Length);
             if (sent <= 0) {
                 return mqtt;
             }
 
-            MqttPacket ack = await mqtt.reader.ReadPacketAsync();
+            MqttPacket? ack = await rd.ReadPacketAsync();
             if (ack == null || ack.packetType != MqttPacketType.CONNACK) {
                 return mqtt;
             }
@@ -614,12 +627,12 @@ public class MqttClient : IDisposable {
         if (sent <= 0) { return -1; }
 
         if (qos == MqttQos.AtLeastOnce) {
-            MqttPacket acked = await this.DrainExpectedPacketAsync(MqttPacketType.PUBACK, pid);
+            MqttPacket? acked = await this.DrainExpectedPacketAsync(MqttPacketType.PUBACK, pid);
             if (acked == null) { return -1; }
         } else if (qos == MqttQos.ExactlyOnce) {
             // QoS 2 严格四步往返握手：
             // 1. 等待 broker 返回 PUBREC (5)
-            MqttPacket rec = await this.DrainExpectedPacketAsync(MqttPacketType.PUBREC, pid);
+            MqttPacket? rec = await this.DrainExpectedPacketAsync(MqttPacketType.PUBREC, pid);
             if (rec == null || rec.packetType != MqttPacketType.PUBREC) { return -1; }
             // 2. 发送 PUBREL (6)，固定头必须带 flags=0010 (0x62)
             byte[] pubrel = new byte[4];
@@ -629,7 +642,7 @@ public class MqttClient : IDisposable {
             pubrel[3] = (byte)(pid & 255);
             if (await this.SendBytesLockedAsync(pubrel, 4) <= 0) { return -1; }
             // 3. 等待 broker 返回 PUBCOMP (7)
-            MqttPacket comp = await this.DrainExpectedPacketAsync(MqttPacketType.PUBCOMP, pid);
+            MqttPacket? comp = await this.DrainExpectedPacketAsync(MqttPacketType.PUBCOMP, pid);
             if (comp == null) { return -1; }
         }
 
@@ -689,10 +702,10 @@ public class MqttClient : IDisposable {
         if (sent <= 0) { return -1; }
 
         if (qos == MqttQos.AtLeastOnce) {
-            MqttPacket acked = await this.DrainExpectedPacketAsync(MqttPacketType.PUBACK, pid);
+            MqttPacket? acked = await this.DrainExpectedPacketAsync(MqttPacketType.PUBACK, pid);
             if (acked == null) { return -1; }
         } else if (qos == MqttQos.ExactlyOnce) {
-            MqttPacket rec = await this.DrainExpectedPacketAsync(MqttPacketType.PUBREC, pid);
+            MqttPacket? rec = await this.DrainExpectedPacketAsync(MqttPacketType.PUBREC, pid);
             if (rec == null || rec.packetType != MqttPacketType.PUBREC) { return -1; }
             byte[] pubrel = new byte[4];
             pubrel[0] = 98;
@@ -700,7 +713,7 @@ public class MqttClient : IDisposable {
             pubrel[2] = (byte)((pid >> 8) & 255);
             pubrel[3] = (byte)(pid & 255);
             if (await this.SendBytesLockedAsync(pubrel, 4) <= 0) { return -1; }
-            MqttPacket comp = await this.DrainExpectedPacketAsync(MqttPacketType.PUBCOMP, pid);
+            MqttPacket? comp = await this.DrainExpectedPacketAsync(MqttPacketType.PUBCOMP, pid);
             if (comp == null) { return -1; }
         }
 
@@ -747,7 +760,7 @@ public class MqttClient : IDisposable {
 
         int sent = await this.SendBytesLockedAsync(packet, offset);
         if (sent <= 0) { return -1; }
-        MqttPacket acked = await this.DrainExpectedPacketAsync(MqttPacketType.SUBACK, pid);
+        MqttPacket? acked = await this.DrainExpectedPacketAsync(MqttPacketType.SUBACK, pid);
         if (acked == null) { return -1; }
         return sent;
     }
@@ -783,7 +796,7 @@ public class MqttClient : IDisposable {
 
         int sent = await this.SendBytesLockedAsync(packet, offset);
         if (sent <= 0) { return -1; }
-        MqttPacket acked = await this.DrainExpectedPacketAsync(MqttPacketType.UNSUBACK, pid);
+        MqttPacket? acked = await this.DrainExpectedPacketAsync(MqttPacketType.UNSUBACK, pid);
         if (acked == null) { return -1; }
         return sent;
     }
@@ -794,7 +807,7 @@ public class MqttClient : IDisposable {
     public async string ReceiveAsync() {
         if (!this.connected) { return ""; }
         while (this.connected) {
-            MqttPacket pkt = await this.DrainExpectedPacketAsync(MqttPacketType.PUBLISH, -1);
+            MqttPacket? pkt = await this.DrainExpectedPacketAsync(MqttPacketType.PUBLISH, -1);
             if (pkt == null) {
                 return "";
             }
@@ -846,10 +859,10 @@ public class MqttClient : IDisposable {
 
     // 等待下一个传入的 PUBLISH 并返回其原生二进制负载，彻底杜绝包含 NUL 字节时被截断。
     // 在 IO reactor 上挂起直到数据到达。对端关闭或出错时返回 null。
-    public async byte[] ReceiveBytesAsync() {
+    public async byte[]? ReceiveBytesAsync() {
         if (!this.connected) { return null; }
         while (this.connected) {
-            MqttPacket pkt = await this.DrainExpectedPacketAsync(MqttPacketType.PUBLISH, -1);
+            MqttPacket? pkt = await this.DrainExpectedPacketAsync(MqttPacketType.PUBLISH, -1);
             if (pkt == null) {
                 return null;
             }
@@ -924,9 +937,9 @@ public class MqttClient : IDisposable {
 
     // 强制断开底层连接（不发送 DISCONNECT 报文），用于模拟客户端异常断开并触发遗嘱消息（LWT）。
     public void Abort() {
-        TlsStream ts = null;
-        TlsContext tc = null;
-        TcpClient c = null;
+        TlsStream? ts = null;
+        TlsContext? tc = null;
+        TcpClient? c = null;
         lock (this.stateLock) {
             this.connected = false;
             ts = this.tls;

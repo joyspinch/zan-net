@@ -77,12 +77,12 @@ public class WebDavClient : IDisposable {
     // XML 五个预定义实体的转义（单遍扫描 + 惰性 StringBuilder）。
     public static string EscapeXml(string text) {
         if (text == null || text.Length == 0) { return ""; }
-        StringBuilder result = null;
+        StringBuilder? result = null;
         int len = text.Length;
         int last = 0;
         for (int i = 0; i < len; i = i + 1) {
             int c = text[i] & 255;
-            string esc = null;
+            string? esc = null;
             if (c == 38) { esc = "&amp;"; }
             else if (c == 60) { esc = "&lt;"; }
             else if (c == 62) { esc = "&gt;"; }
@@ -174,7 +174,7 @@ public class WebDavClient : IDisposable {
     public async List<WebDavResource> PropFindAsync(string path, string depth) {
         WebDavClient.ValidateDepth(depth);
         HttpClient client = this.NewHttpClient();
-        HttpResponse response = null;
+        HttpResponse? response = null;
         try {
             client.SetHeader("Depth", depth);
             client.SetHeader("Content-Type", "application/xml; charset=utf-8");
@@ -182,6 +182,7 @@ public class WebDavClient : IDisposable {
         } finally {
             client.Close();
         }
+        if (response == null) { throw new HttpRequestException("PROPFIND returned null response"); }
         try {
             if (response.statusCode != 207) {
                 int statusCode = response.statusCode;

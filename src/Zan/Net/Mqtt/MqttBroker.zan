@@ -12,13 +12,13 @@ public class MqttBroker : IDisposable {
     public List<MqttTopicStat> topics;
     public List<MqttRetainedMessage> retainedMessages;
     public List<MqttInflightMessage> inflightMessages;
-    public MqttWal wal;
-    public MqttAuthHandler authHandler;
-    public MqttMessageHook messageHook;
+    public MqttWal? wal;
+    public MqttAuthHandler? authHandler;
+    public MqttMessageHook? messageHook;
     private bool keepAliveRunning;
-    private Gate keepAliveGate;
+    private Gate? keepAliveGate;
     private long keepAliveTask;
-    private MqttSharedBus sharedBus;
+    private MqttSharedBus? sharedBus;
     private Dictionary<string, MqttTopicStat> topicMap;
     private Dictionary<string, MqttRetainedMessage> retainedMap;
     private object sessionLock;
@@ -51,6 +51,7 @@ public class MqttBroker : IDisposable {
         this.messageHook = null;
         this.keepAliveRunning = false;
         this.keepAliveGate = null;
+        this.sharedBus = null;
         this.nextId = 0;
         this.startedAt = MqttBroker.Now();
         this.totalConnections = 0;
@@ -95,8 +96,9 @@ public class MqttBroker : IDisposable {
     public bool EnableWal(string walFilePath) {
         lock (this.retainedLock) {
             lock (this.inflightLock) {
-                this.wal = new MqttWal(walFilePath);
-                bool ok = this.wal.Recover(this.retainedMessages, this.inflightMessages);
+                MqttWal w = new MqttWal(walFilePath);
+                this.wal = w;
+                bool ok = w.Recover(this.retainedMessages, this.inflightMessages);
                 this.retainedMap.Clear();
                 for (int i = 0; i < this.retainedMessages.Count; i = i + 1) {
                     MqttRetainedMessage r = this.retainedMessages[i];
@@ -111,8 +113,9 @@ public class MqttBroker : IDisposable {
     public void CheckpointWal() {
         lock (this.retainedLock) {
             lock (this.inflightLock) {
-                if (this.wal != null) {
-                    this.wal.Checkpoint(this.retainedMessages, this.inflightMessages);
+                MqttWal? w = this.wal;
+                if (w != null) {
+                    w.Checkpoint(this.retainedMessages, this.inflightMessages);
                 }
             }
         }
@@ -123,8 +126,9 @@ public class MqttBroker : IDisposable {
         if (clientId == null || clientId.Length == 0) { return; }
         string safePayload = payload != null ? payload : "";
         lock (this.inflightLock) {
-            if (this.wal != null) {
-                this.wal.LogInflightAdd(clientId, packetId, qos, topic, safePayload);
+            MqttWal? w = this.wal;
+            if (w != null) {
+                w.LogInflightAdd(clientId, packetId, qos, topic, safePayload);
             }
             this.inflightMessages.Add(new MqttInflightMessage(clientId, packetId, qos, topic, safePayload, safePayload.Length));
         }
@@ -133,8 +137,9 @@ public class MqttBroker : IDisposable {
     // 确认消除已完成的 QoS 1/2 飞行中消息（收到 PUBACK 或 PUBCOMP）。
     public void AcknowledgeInflight(string clientId, int packetId) {
         lock (this.inflightLock) {
-            if (this.wal != null) {
-                this.wal.LogInflightAck(clientId, packetId);
+            MqttWal? w = this.wal;
+            if (w != null) {
+                w.LogInflightAck(clientId, packetId);
             }
             for (int i = this.inflightMessages.Count - 1; i >= 0; i = i - 1) {
                 MqttInflightMessage m = this.inflightMessages[i];
@@ -151,11 +156,15 @@ public class MqttBroker : IDisposable {
 
     // 供 Worker 集成使用的共享实例（"mqtt" 协议的 worker 会将
     // 每个接受的连接路由到这里）；首次调用时惰性创建。
-    private static MqttBroker inst;
+    private static MqttBroker? inst;
     // 进程级共享实例的取用入口：未 Use 时惰性创建默认 broker。
     public static MqttBroker Global() {
-        if (inst == null) { inst = new MqttBroker("", 0); }
-        return inst;
+        MqttBroker? cur = inst;
+        if (cur == null) {
+            cur = new MqttBroker("", 0);
+            inst = cur;
+        }
+        return cur;
     }
 
     // 将此 broker 发布为进程级实例，使 HTTP
@@ -163,7 +172,7 @@ public class MqttBroker : IDisposable {
     public void UseAsGlobal() {
         inst = this;
     }
-    public static void Use(MqttBroker b) {
+    public static void Use(MqttBroker? b) {
         if (b != null) { b.UseAsGlobal(); }
         else { inst = null; }
     }
@@ -175,8 +184,9 @@ public class MqttBroker : IDisposable {
     // sessions/topics/retained 列表在泄漏探测里的保持根，
     // 退出前需显式拆卸避免残留。
     public static void TeardownGlobal() {
-        if (inst != null) {
-            inst.Shutdown();
+        MqttBroker? cur = inst;
+        if (cur != null) {
+            cur.Shutdown();
             inst = null;
         }
     }
@@ -186,11 +196,12 @@ public class MqttBroker : IDisposable {
     // 停总线轮询、断开并清空全部会话/统计/保留消息。可随后
     // TeardownGlobal 一并解除静态实例。
     public void Shutdown() {
-        MqttSharedBus bus = null;
+        MqttSharedBus? bus = null;
         lock (this.sessionLock) {
             this.keepAliveRunning = false;
-            if (this.keepAliveGate != null) {
-                this.keepAliveGate.SignalAll();
+            Gate? g = this.keepAliveGate;
+            if (g != null) {
+                g.SignalAll();
             }
             bus = this.sharedBus;
             this.sharedBus = null;
@@ -210,8 +221,9 @@ public class MqttBroker : IDisposable {
         }
         lock (this.inflightLock) {
             this.inflightMessages.Clear();
-            if (this.wal != null) {
-                this.wal.Flush();
+            MqttWal? w = this.wal;
+            if (w != null) {
+                w.Flush();
             }
         }
     }
@@ -326,7 +338,7 @@ public class MqttBroker : IDisposable {
     private void SaveRetained(string topic, string payload, int payloadLen, int qos) {
         lock (this.retainedLock) {
         this.EnsureRetainedMapSynced();
-        MqttRetainedMessage existing = null;
+        MqttRetainedMessage existing;
         if (this.retainedMap.TryGetValue(topic, out existing)) {
             if (payloadLen == 0) {
                 this.retainedMap.Remove(topic);
@@ -336,8 +348,9 @@ public class MqttBroker : IDisposable {
                         break;
                     }
                 }
-                if (this.wal != null) {
-                    this.wal.LogRetainDelete(topic);
+                MqttWal? w = this.wal;
+                if (w != null) {
+                    w.LogRetainDelete(topic);
                 }
                 return;
             }
@@ -346,8 +359,9 @@ public class MqttBroker : IDisposable {
             existing.payload = keep < payload.Length ? payload.Substring(0, keep) : payload;
             existing.payloadLen = keep;
             existing.qos = qos;
-            if (this.wal != null) {
-                this.wal.LogRetainSet(topic, qos, existing.payload);
+            MqttWal? w2 = this.wal;
+            if (w2 != null) {
+                w2.LogRetainSet(topic, qos, existing.payload);
             }
             return;
         }
@@ -359,8 +373,9 @@ public class MqttBroker : IDisposable {
             MqttRetainedMessage entry = new MqttRetainedMessage(topic, safePayload, keep, qos);
             this.retainedMessages.Add(entry);
             this.retainedMap[topic] = entry;
-            if (this.wal != null) {
-                this.wal.LogRetainSet(topic, qos, safePayload);
+            MqttWal? w3 = this.wal;
+            if (w3 != null) {
+                w3.LogRetainSet(topic, qos, safePayload);
             }
         }
         }
@@ -386,13 +401,14 @@ public class MqttBroker : IDisposable {
         lock (this.sessionLock) {
             if (this.sharedBus != null) { return; }
             MqttSharedBus bus = new MqttSharedBus(this, busName, 1024);
+            bool transferred = false;
             try {
                 if (!bus.IsAvailable()) { return; }
                 bus.StartPolling();
                 this.sharedBus = bus;
-                bus = null;
+                transferred = true;
             } finally {
-                if (bus != null) { bus.Dispose(); }
+                if (!transferred) { bus.Dispose(); }
             }
         }
     }
@@ -402,10 +418,9 @@ public class MqttBroker : IDisposable {
     // 采用非阻塞直接发送优先策略，避免单连接拥塞挂起整个广播循环。
     // 发送失败或断开的连接立即标记清理。
     public async int PublishLocal(string topic, string payload, int payloadLen) {
-        List<MqttSession> snap = null;
+        List<MqttSession> snap = new List<MqttSession>();
         lock (this.sessionLock) {
             if (this.sessions.Count == 0) { return 0; }
-            snap = new List<MqttSession>();
             snap.Reserve(this.sessions.Count);
             for (int k = 0; k < this.sessions.Count; k = k + 1) { snap.Add(this.sessions[k]); }
         }
@@ -442,7 +457,7 @@ public class MqttBroker : IDisposable {
     // 则同时广播至总线同步到其他 Worker 进程。
     private async int PublishToSubscribers(string topic, string payload, int payloadLen) {
         int receivers = await this.PublishLocal(topic, payload, payloadLen);
-        MqttSharedBus bus = null;
+        MqttSharedBus? bus = null;
         lock (this.sessionLock) { bus = this.sharedBus; }
         if (bus != null) { bus.Broadcast(topic, payload, payloadLen); }
         return receivers;
@@ -458,7 +473,7 @@ public class MqttBroker : IDisposable {
     private void Touch(string topic, string payload) {
         lock (this.topicLock) {
         this.EnsureTopicMapSynced();
-        MqttTopicStat existing = null;
+        MqttTopicStat existing;
         if (this.topicMap.TryGetValue(topic, out existing)) {
             existing.messages = existing.messages + 1;
             int keep = payload.Length;
@@ -498,13 +513,13 @@ public class MqttBroker : IDisposable {
         if (retain) {
             this.SaveRetained(topic, safePayload, payloadLen, qos);
         }
-        if (this.messageHook != null) {
-            this.messageHook("", topic, safePayload, qos, retain);
+        MqttMessageHook? hook = this.messageHook;
+        if (hook != null) {
+            hook("", topic, safePayload, qos, retain);
         }
-        List<MqttSession> snap = null;
+        List<MqttSession> snap = new List<MqttSession>();
         lock (this.sessionLock) {
             if (this.sessions.Count == 0) { return 0; }
-            snap = new List<MqttSession>();
             snap.Reserve(this.sessions.Count);
             for (int k = 0; k < this.sessions.Count; k = k + 1) {
                 snap.Add(this.sessions[k]);
@@ -713,9 +728,10 @@ public class MqttBroker : IDisposable {
             if (topic == null || topic.Length == 0) {
                 if (this.retainedMessages.Count > 0) {
                     cleared = true;
-                    if (this.wal != null) {
+                    MqttWal? w = this.wal;
+                    if (w != null) {
                         for (int i = 0; i < this.retainedMessages.Count; i = i + 1) {
-                            this.wal.LogRetainDelete(this.retainedMessages[i].topic);
+                            w.LogRetainDelete(this.retainedMessages[i].topic);
                         }
                     }
                     this.retainedMessages.Clear();
@@ -727,8 +743,9 @@ public class MqttBroker : IDisposable {
             for (int i = this.retainedMessages.Count - 1; i >= 0; i = i - 1) {
                 if (this.retainedMessages[i].topic == topic) {
                     this.retainedMessages.RemoveAt(i);
-                    if (this.wal != null) {
-                        this.wal.LogRetainDelete(topic);
+                    MqttWal? w2 = this.wal;
+                    if (w2 != null) {
+                        w2.LogRetainDelete(topic);
                     }
                     cleared = true;
                     break;
@@ -744,13 +761,15 @@ public class MqttBroker : IDisposable {
     // 主动调用 Socket.ShutdownBoth 唤醒并终止挂起的读取协程，
     // 触发会话自动清理与 LWT 遗嘱广播。
     public async void EnsureKeepAliveInspector() {
-        Gate gate = null;
+        Gate? gateOpt = null;
         lock (this.sessionLock) {
             if (this.keepAliveRunning) { return; }
             this.keepAliveRunning = true;
-            gate = new Gate();
-            this.keepAliveGate = gate;
+            gateOpt = new Gate();
+            this.keepAliveGate = gateOpt;
         }
+        if (gateOpt == null) { return; }
+        Gate gate = gateOpt;
         try {
             while (this.keepAliveRunning) {
                 await gate.Wait(1000);
@@ -871,7 +890,8 @@ public class MqttBroker : IDisposable {
         if (sess.clientId.Length == 0) {
             sess.clientId = "anon-" + Convert.ToString(sess.id);
         }
-        if (this.authHandler != null && !this.authHandler(sess.clientId, sess.username, sess.password)) {
+        MqttAuthHandler? auth = this.authHandler;
+        if (auth != null && !auth(sess.clientId, sess.username, sess.password)) {
             byte[] unauth = new byte[4];
             unauth[0] = (byte)(MqttPacketType.CONNACK << 4);
             unauth[1] = 2;
@@ -937,8 +957,9 @@ public class MqttBroker : IDisposable {
         if (retain) {
             this.SaveRetained(topic, payload, payloadLen, qos);
         }
-        if (this.messageHook != null) {
-            this.messageHook(sess.clientId, topic, payload, qos, retain);
+        MqttMessageHook? hook = this.messageHook;
+        if (hook != null) {
+            hook(sess.clientId, topic, payload, qos, retain);
         }
         int _r = await this.PublishToSubscribers(topic, payload, payloadLen);
         if (qos == 1) {
@@ -1017,7 +1038,7 @@ public class MqttBroker : IDisposable {
         }
         int _s = await Socket.SendAsync(sock, suback, ackLen);
         if (newlySubscribedFilters.Count > 0) {
-            List<MqttRetainedMessage> toSend = null;
+            List<MqttRetainedMessage>? toSend = null;
             lock (this.retainedLock) {
                 if (this.retainedMessages.Count > 0) {
                     toSend = new List<MqttRetainedMessage>();
@@ -1095,10 +1116,10 @@ public class MqttBroker : IDisposable {
 
         MqttReader reader = new MqttReader(sock);
         bool active = true;
-        HttpDeadlineToken preConnWatch = HttpDeadline.Arm(sock, 10000);
+        HttpDeadlineToken? preConnWatch = HttpDeadline.Arm(sock, 10000);
         try {
         while (active) {
-            MqttPacket pkt = await reader.ReadPacketAsync();
+            MqttPacket? pkt = await reader.ReadPacketAsync();
             if (pkt == null) { break; }
             if (preConnWatch != null) {
                 HttpDeadline.Disarm(preConnWatch);

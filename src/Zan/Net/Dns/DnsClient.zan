@@ -285,7 +285,7 @@ public class DnsClient : IDisposable {
                 return new List<DnsRecord>(); // 超时或对端异常
             }
 
-            DnsPacket pkt = DnsPacket.Parse(respBuf, rlen);
+            DnsPacket? pkt = DnsPacket.Parse(respBuf, rlen);
             if (pkt == null || pkt.transactionId != txId || !pkt.isResponse) {
                 return new List<DnsRecord>();
             }
@@ -319,7 +319,7 @@ public class DnsClient : IDisposable {
     }
 
     private async List<DnsRecord> DoQueryTcpAsync(string domain, int queryType, byte[] queryPkt, int txId) {
-        TcpClient client = await TcpClient.ConnectAsync(this.dnsServer, this.dnsPort, this.timeoutMs);
+        TcpClient? client = await TcpClient.ConnectAsync(this.dnsServer, this.dnsPort, this.timeoutMs);
         if (client == null || !client.IsConnected()) {
             return new List<DnsRecord>();
         }
@@ -368,7 +368,7 @@ public class DnsClient : IDisposable {
                 return new List<DnsRecord>();
             }
 
-            DnsPacket pkt = DnsPacket.Parse(respBuf, msgLen);
+            DnsPacket? pkt = DnsPacket.Parse(respBuf, msgLen);
             if (pkt == null || pkt.transactionId != txId || !pkt.isResponse) {
                 return new List<DnsRecord>();
             }

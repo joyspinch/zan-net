@@ -12,7 +12,7 @@ public class Http2Stream {
     public int streamId;
     public int state; // 0=Idle, 1=Open, 2=HalfClosedLocal, 3=HalfClosedRemote, 4=Closed
     public int responseStatus;
-    public List<HpackHeader> responseHeaders;
+    public List<HpackHeader>? responseHeaders;
     public StringBuilder responseBody;
     public int errorCode;
     public bool completed;
@@ -36,7 +36,7 @@ public class Http2Stream {
         this.gate = new Gate();
     }
 
-    public void SetHeaders(List<HpackHeader> headers) {
+    public void SetHeaders(List<HpackHeader>? headers) {
         this.responseHeaders = headers;
         if (headers == null) { return; }
         for (int i = 0; i < headers.Count; i = i + 1) {
@@ -56,8 +56,9 @@ public class Http2Stream {
     }
 
     public void AddHeader(string name, string value) {
-        if (this.responseHeaders == null) { this.responseHeaders = new List<HpackHeader>(); }
-        this.responseHeaders.Add(new HpackHeader(name, value));
+        List<HpackHeader>? rh = this.responseHeaders;
+        if (rh == null) { rh = new List<HpackHeader>(); this.responseHeaders = rh; }
+        rh.Add(new HpackHeader(name, value));
         if (name == ":status") {
             int code = 0;
             for (int i = 0; i < value.Length; i = i + 1) {
@@ -71,10 +72,11 @@ public class Http2Stream {
     }
 
     public string GetHeader(string name) {
-        if (this.responseHeaders == null) { return ""; }
-        for (int i = 0; i < this.responseHeaders.Count; i = i + 1) {
-            if (this.responseHeaders[i].name == name) {
-                return this.responseHeaders[i].value;
+        List<HpackHeader>? rh = this.responseHeaders;
+        if (rh == null) { return ""; }
+        for (int i = 0; i < rh.Count; i = i + 1) {
+            if (rh[i].name == name) {
+                return rh[i].value;
             }
         }
         return "";

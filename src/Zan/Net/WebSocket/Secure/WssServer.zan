@@ -12,21 +12,21 @@ namespace Zan.Net.WebSocket.Secure;
 // 具备完整 RFC 6455 掩码校验、16MiB 分片防爆重组、Ping-Pong 回显、优雅双向关闭握手、
 // 连接生命周期管理与多端全局并发广播能力。
 public class WssServer : IDisposable {
-    public TcpListener listener;
-    public TlsContext tls;
+    public TcpListener? listener;
+    public TlsContext? tls;
     public string host;
     public int port;
     public bool running;
     public int activeConnections;
     public int maxConnections;
     public int requestTimeoutMs;
-    public WssMessageHandler messageHandler;
-    public WssContextMessageHandler contextHandler;
-    public WssConnectionHandler connectHandler;
-    public WssConnectionHandler closeHandler;
+    public WssMessageHandler? messageHandler;
+    public WssContextMessageHandler? contextHandler;
+    public WssConnectionHandler? connectHandler;
+    public WssConnectionHandler? closeHandler;
     public List<WssConnection> connections;
     private object connLock;
-    private List<string> allowedOrigins;
+    private List<string>? allowedOrigins;
     private WsCallbackFailures failures = new WsCallbackFailures("wss");
     private long lastConnTask;
     private long lastCloseTask;
@@ -51,8 +51,8 @@ public class WssServer : IDisposable {
 
     // 从 PEM 证书链和 PEM 私钥创建
     // wss 服务器。证书/私钥无法加载时返回 null。
-    public static WssServer Create(string host, int port, string certFile, string keyFile) {
-        TlsContext ctx = TlsContext.CreateServer(certFile, keyFile);
+    public static WssServer? Create(string host, int port, string certFile, string keyFile) {
+        TlsContext? ctx = TlsContext.CreateServer(certFile, keyFile);
         if (ctx == null) {
             return null;
         }
@@ -64,8 +64,9 @@ public class WssServer : IDisposable {
     // 未配置时允许无 Origin 的原生客户端。配置后与 WS 共用白名单检查。
     public WssServer AllowOrigin(string origin) {
         if (origin == null || origin.Trim() == "") { throw new ArgumentException("Expected an Origin"); }
-        if (this.allowedOrigins == null) { this.allowedOrigins = new List<string>(); }
-        this.allowedOrigins.Add(origin.Trim());
+        List<string>? origins = this.allowedOrigins;
+        if (origins == null) { origins = new List<string>(); this.allowedOrigins = origins; }
+        origins.Add(origin.Trim());
         return this;
     }
 
@@ -132,12 +133,13 @@ public class WssServer : IDisposable {
     // 直到 Stop() 被调用（从其他协程）。
     public async void Start() {
         Socket.Initialize();
-        this.listener = new TcpListener(this.host, this.port);
-        this.listener.Start();
+        TcpListener lst = new TcpListener(this.host, this.port);
+        this.listener = lst;
+        lst.Start();
         this.running = true;
 
         while (this.running) {
-            nint clientSock = await this.listener.AcceptAsync();
+            nint clientSock = await lst.AcceptAsync();
             if (clientSock >= 0) {
                 Socket.SetNoDelay(clientSock);
                 if (!this.TryAcquireConnectionSlot()) {
@@ -195,8 +197,9 @@ public class WssServer : IDisposable {
     // 请求停止接受连接并优雅断开所有客户端；在途连接处理完当前消息后自然收尾。
     public void Stop() {
         this.running = false;
-        if (this.listener != null) {
-            this.listener.Stop();
+        TcpListener? lst = this.listener;
+        if (lst != null) {
+            lst.Stop();
         }
         List<WssConnection> snap = new List<WssConnection>();
         lock (this.connLock) {
@@ -226,12 +229,14 @@ public class WssServer : IDisposable {
 
     // HandleConnection 的服务体；计数归还见 HandleConnection 的 finally。
     private async void HandleConnectionInner(nint clientSock) {
-        TlsStream stream = null;
-        HttpDeadlineToken watch = null;
-        WssConnection conn = null;
+        TlsStream? stream = null;
+        HttpDeadlineToken? watch = null;
+        WssConnection? conn = null;
         try {
             Socket.SetNonBlocking(clientSock);
-            stream = await TlsStream.AcceptAsync(this.tls, clientSock, this.requestTimeoutMs);
+            TlsContext? tlsCtx = this.tls;
+            if (tlsCtx == null) { return; }
+            stream = await TlsStream.AcceptAsync(tlsCtx, clientSock, this.requestTimeoutMs);
             if (stream == null) { return; }
             watch = HttpDeadline.Arm(clientSock, this.requestTimeoutMs);
             // 握手与后续帧共用一个 WsReader（TLS 字节源）：握手可能被
@@ -291,8 +296,9 @@ public class WssServer : IDisposable {
             reader.Consume(headerEnd + 4);
             conn = new WssConnection(clientSock, stream);
             this.AddConnection(conn);
-            if (this.connectHandler != null) {
-                try { await this.connectHandler(conn); }
+            WssConnectionHandler? onConn = this.connectHandler;
+            if (onConn != null) {
+                try { await onConn(conn); }
                 catch (Exception failure) {
                     this.failures.Record("onConnect", failure);
                     return;
@@ -323,7 +329,7 @@ public class WssServer : IDisposable {
                 if (!conn.connected) { break; }
 
                 int msgOpcode = 0;
-                string message = null;
+                string message = "";
                 if (asm.opcode < 0 && reader.TryTakeFastMessage(total, true, out msgOpcode, out message)) {
                     // 单帧快路径命中：已就地 SIMD 去掩码并完成 UTF-8 校验，免 WsFrame/payload/Assembler 分配。
                 } else {
@@ -370,10 +376,11 @@ public class WssServer : IDisposable {
                     msgOpcode = asm.MessageOpcode();
                     message = asm.Complete();
                 }
-                string response = null;
+                string? response = null;
                 try {
-                    if (this.contextHandler != null) {
-                        response = await this.contextHandler(conn, message);
+                    WssContextMessageHandler? ctxH = this.contextHandler;
+                    if (ctxH != null) {
+                        response = await ctxH(conn, message);
                     } else {
                         response = await OnMessageInternal(message);
                     }
@@ -402,9 +409,10 @@ public class WssServer : IDisposable {
             HttpDeadline.Disarm(watch);
             if (conn != null) {
                 this.RemoveConnection(conn);
-                if (this.closeHandler != null) {
+                WssConnectionHandler? onClose = this.closeHandler;
+                if (onClose != null) {
                     try {
-                        await this.closeHandler(conn);
+                        await onClose(conn);
                     } catch (Exception ex) {
                         this.failures.Record("onClose", ex);
                     } catch {
@@ -421,7 +429,7 @@ public class WssServer : IDisposable {
 
     // 每消息分发：注册了委托走委托，否则走可重写的 OnMessage。
     private async string OnMessageInternal(string message) {
-        WssMessageHandler handler = this.messageHandler;
+        WssMessageHandler? handler = this.messageHandler;
         if (handler != null) {
             return await handler(message);
         }

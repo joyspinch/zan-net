@@ -245,7 +245,7 @@ public class SdpMessage {
     }
 
     // 解析 SDP 文本并提取连接信息与媒体端口（SIMD 行扫 + 零中间子串切片）。
-    public static SdpMessage Parse(string text) {
+    public static SdpMessage? Parse(string text) {
         if (text == null || text.Length == 0) { return null; }
         SdpMessage sdp = new SdpMessage();
         int len = text.Length;

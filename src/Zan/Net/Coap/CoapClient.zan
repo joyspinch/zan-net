@@ -131,7 +131,7 @@ public class CoapClient : IDisposable {
     }
 
     // 解析 d 的前 n 字节响应数据报；不匹配本次请求或为空 ACK 时返回 null。
-    public static CoapResponse ParseResponse(byte[] d, int n, int msgId, int tok) {
+    public static CoapResponse? ParseResponse(byte[] d, int n, int msgId, int tok) {
         if (d == null || n < 4) { return null; }
         int tkl = d[0] & 15;
         if (tkl > 8) { return null; }  // RFC 7252 §3: TKL 9-15 属于保留格式错误
@@ -196,7 +196,7 @@ public class CoapClient : IDisposable {
     // （ok=false）的响应。
     public async CoapResponse RequestAsync(int code, string path, string payload) {
         UdpClient udp = new UdpClient();
-        CoapResponse result = null;
+        CoapResponse? result = null;
         try {
             int msgId = this.nextMsgId & 65535;
             this.nextMsgId = (this.nextMsgId % 65535) + 1;

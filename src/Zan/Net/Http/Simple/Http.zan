@@ -50,7 +50,7 @@ public class Http {
         if (contentType == null || (contentType != "" && !HttpResponse.IsValidHeader("Content-Type", contentType))) {
             throw new ArgumentException("Invalid HTTP content type");
         }
-        ExternalTarget target = ExternalTarget.Parse(url);
+        ExternalTarget? target = ExternalTarget.Parse(url);
         if (target == null) { throw new ArgumentException("Expected an absolute HTTP(S) URL"); }
         Socket.Initialize();
         using (HttpClient client = target.IsTls()

@@ -14,9 +14,9 @@ public class SipCall : IDisposable {
     public int localRtpPort;
     public string remoteRtpHost;
     public int remoteRtpPort;
-    public SdpMessage localSdp;
-    public SdpMessage remoteSdp;
-    public RtpChannel rtpChannel;
+    public SdpMessage? localSdp;
+    public SdpMessage? remoteSdp;
+    public RtpChannel? rtpChannel;
     public long connectedAt;
     public int lastStatusCode;
     public string lastReason;
@@ -74,11 +74,11 @@ public class SipCall : IDisposable {
         return this.state == SipCallState.Connected;
     }
 
-    public SdpMessage GetLocalSdp() { return this.localSdp; }
+    public SdpMessage? GetLocalSdp() { return this.localSdp; }
     public void SetLocalSdp(SdpMessage sdp) { this.localSdp = sdp; }
 
-    public SdpMessage GetRemoteSdp() { return this.remoteSdp; }
-    public void SetRemoteSdp(SdpMessage sdp) {
+    public SdpMessage? GetRemoteSdp() { return this.remoteSdp; }
+    public void SetRemoteSdp(SdpMessage? sdp) {
         this.remoteSdp = sdp;
         if (sdp != null) {
             if (sdp.GetConnectionIp().Length > 0) {
@@ -110,7 +110,7 @@ public class SipCall : IDisposable {
     }
 
     // 获取或创建语音流 RTP 媒体通道。
-    public RtpChannel GetOrCreateRtpChannel() {
+    public RtpChannel? GetOrCreateRtpChannel() {
         if (this.rtpChannel != null) { return this.rtpChannel; }
         if (this.remoteRtpPort > 0 && this.remoteRtpHost.Length > 0) {
             this.rtpChannel = new RtpChannel(this.localRtpPort, this.remoteRtpHost, this.remoteRtpPort);
@@ -121,8 +121,9 @@ public class SipCall : IDisposable {
     // 释放通话资源与媒体通道。
     public void Close() {
         this.state = SipCallState.Terminated;
-        if (this.rtpChannel != null) {
-            this.rtpChannel.Close();
+        RtpChannel? ch = this.rtpChannel;
+        if (ch != null) {
+            ch.Close();
             this.rtpChannel = null;
         }
     }
