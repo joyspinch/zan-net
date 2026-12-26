@@ -493,29 +493,32 @@ public class HttpResponse : IDisposable {
 
     public void WriteHeadersTo(StringBuilder sb) {
         int code = this.statusCode;
+        string ct = this.contentType;
         if (code == 200 && this.statusText == "OK") {
-            sb.Append("HTTP/1.1 200 OK\r\n");
-        } else if (code == 404 && this.statusText == "Not Found") {
-            sb.Append("HTTP/1.1 404 Not Found\r\n");
-        } else if (code == 500 && this.statusText == "Internal Server Error") {
-            sb.Append("HTTP/1.1 500 Internal Server Error\r\n");
+            if (ct == "application/json") {
+                sb.Append("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n");
+            } else if (ct == "text/html") {
+                sb.Append("HTTP/1.1 200 OK\r\nContent-Type: text/html\r\n");
+            } else if (ct == "text/plain") {
+                sb.Append("HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\n");
+            } else {
+                sb.Append("HTTP/1.1 200 OK\r\nContent-Type: ");
+                sb.Append(ct);
+                sb.Append("\r\n");
+            }
         } else {
-            sb.Append("HTTP/1.1 ");
-            sb.Append(code);
-            sb.Append(" ");
-            sb.Append(this.statusText);
-            sb.Append("\r\n");
-        }
-
-        if (this.contentType == "application/json") {
-            sb.Append("Content-Type: application/json\r\n");
-        } else if (this.contentType == "text/html") {
-            sb.Append("Content-Type: text/html\r\n");
-        } else if (this.contentType == "text/plain") {
-            sb.Append("Content-Type: text/plain\r\n");
-        } else {
-            sb.Append("Content-Type: ");
-            sb.Append(this.contentType);
+            if (code == 404 && this.statusText == "Not Found") {
+                sb.Append("HTTP/1.1 404 Not Found\r\nContent-Type: ");
+            } else if (code == 500 && this.statusText == "Internal Server Error") {
+                sb.Append("HTTP/1.1 500 Internal Server Error\r\nContent-Type: ");
+            } else {
+                sb.Append("HTTP/1.1 ");
+                sb.Append(code);
+                sb.Append(" ");
+                sb.Append(this.statusText);
+                sb.Append("\r\nContent-Type: ");
+            }
+            sb.Append(ct);
             sb.Append("\r\n");
         }
 
@@ -533,17 +536,24 @@ public class HttpResponse : IDisposable {
             }
         }
 
+        int hc = this.headers.Count;
+        if (hc == 0) {
+            if (this.keepAlive) {
+                sb.Append("Connection: keep-alive\r\nServer: Zan/1.0\r\n\r\n");
+            } else {
+                sb.Append("Connection: close\r\nServer: Zan/1.0\r\n\r\n");
+            }
+            return;
+        }
         if (this.keepAlive) {
             sb.Append("Connection: keep-alive\r\nServer: Zan/1.0\r\n");
         } else {
             sb.Append("Connection: close\r\nServer: Zan/1.0\r\n");
         }
-
-        for (int i = 0; i < this.headers.Count; i = i + 1) {
+        for (int i = 0; i < hc; i = i + 1) {
             sb.Append(this.headers[i]);
             sb.Append("\r\n");
         }
-
         sb.Append("\r\n");
     }
 

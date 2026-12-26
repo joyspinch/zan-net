@@ -431,87 +431,135 @@ public class HttpServer : IDisposable {
             HttpDeadlineToken? watch, string defaultBody) {
         int reject = 0;
         HttpRequest request = new HttpRequest();
-        while (true) {
-            HttpDeadline.Touch(watch, timeoutMs);
-            int headerEnd;
-            if (!framer.TryReadHeadSync(maxHeaderBytes, false, out headerEnd)) {
-                headerEnd = await framer.ReadHeadContinue(maxHeaderBytes);
-            }
-            if (Worker.IsDebug()) {
-                Worker.Dbg("http readHead=" + Convert.ToString(headerEnd));
-            }
-            if (headerEnd == -431) { reject = 431; break; }
-            if (headerEnd <= 0) { break; }
+        StringBuilder? sb = HttpBufferPool.Rent();
+        byte[]? binBuf = null;
+        try {
+            while (true) {
+                HttpDeadline.Touch(watch, timeoutMs);
+                int headerEnd;
+                bool headAwaited = false;
+                if (!framer.TryReadHeadSync(maxHeaderBytes, false, out headerEnd)) {
+                    headAwaited = true;
+                    headerEnd = await framer.ReadHeadContinue(maxHeaderBytes);
+                }
+                if (Worker.IsDebug()) {
+                    Worker.Dbg("http readHead=" + Convert.ToString(headerEnd));
+                }
+                if (headerEnd == -431) { reject = 431; break; }
+                if (headerEnd <= 0) { break; }
 
-            HttpRequest.ParseViewInto(framer.HeadView(headerEnd), request);
-            if (Worker.IsDebug()) {
-                Worker.Dbg("http parsed " + request.method + " " + request.path
-                    + " status=" + Convert.ToString(request.parseStatus));
-            }
-            // The existing HTTP/2 entry accepts a byte writer and the same
-            // framer, including bytes buffered after the preface's first line.
-            if (request.method == "PRI" && request.path == "*" && request.version == "HTTP/2.0") {
-                HttpDeadline.Disarm(watch);
-                framer.Consume(headerEnd);
-                return await Http2ServerConnection.ServeTlsAsync(writer.SendFrameAsync, handler,
-                    framer, maxHeaderBytes, maxRequestBytes, timeoutMs);
-            }
-            if (request.parseStatus != 0) { reject = request.parseStatus; break; }
-            if (headerEnd > maxRequestBytes || request.contentLength > maxRequestBytes - headerEnd) {
-                reject = 413;
-                break;
-            }
-            HttpDeadline.Touch(watch, timeoutMs);
-            int bodyStatus;
-            if (!framer.TryReadBodySync(request, maxRequestBytes - headerEnd, out bodyStatus)) {
-                bodyStatus = await framer.ReadBody(request, maxRequestBytes - headerEnd);
-            }
-            if (bodyStatus > 0) { reject = bodyStatus; break; }
-            if (bodyStatus < 0) { break; }
-            framer.Consume(framer.RequestBytes());
-            bool keepAlive = request.keepAlive;
-            Worker.BumpStat();
+                HttpRequest.ParseViewInto(framer.HeadView(headerEnd), request);
+                if (Worker.IsDebug()) {
+                    Worker.Dbg("http parsed " + request.method + " " + request.path
+                        + " status=" + Convert.ToString(request.parseStatus));
+                }
+                // The existing HTTP/2 entry accepts a byte writer and the same
+                // framer, including bytes buffered after the preface's first line.
+                if (request.method == "PRI" && request.path == "*" && request.version == "HTTP/2.0") {
+                    HttpDeadline.Disarm(watch);
+                    framer.Consume(headerEnd);
+                    if (sb != null) { HttpBufferPool.Return(sb); sb = null; }
+                    if (binBuf != null) { HttpBufferPool.ReturnBytes(binBuf); binBuf = null; }
+                    return await Http2ServerConnection.ServeTlsAsync(writer.SendFrameAsync, handler,
+                        framer, maxHeaderBytes, maxRequestBytes, timeoutMs);
+                }
+                if (request.parseStatus != 0) { reject = request.parseStatus; break; }
+                if (headerEnd > maxRequestBytes || request.contentLength > maxRequestBytes - headerEnd) {
+                    reject = 413;
+                    break;
+                }
+                if (headAwaited) { HttpDeadline.Touch(watch, timeoutMs); }
+                int bodyStatus;
+                bool bodyAwaited = false;
+                if (!framer.TryReadBodySync(request, maxRequestBytes - headerEnd, out bodyStatus)) {
+                    bodyAwaited = true;
+                    bodyStatus = await framer.ReadBody(request, maxRequestBytes - headerEnd);
+                }
+                if (bodyStatus > 0) { reject = bodyStatus; break; }
+                if (bodyStatus < 0) { break; }
+                framer.Consume(framer.RequestBytes());
+                bool keepAlive = request.keepAlive;
+                Worker.BumpStat();
 
-            HttpDeadline.Touch(watch, timeoutMs);
-            HttpResponse? response = null;
-            if (handler == null) {
-                response = HttpResponse.Ok(defaultBody);
-            } else {
+                if (bodyAwaited) { HttpDeadline.Touch(watch, timeoutMs); }
+                HttpResponse? response = null;
+                if (handler == null) {
+                    response = HttpResponse.Ok(defaultBody);
+                } else {
+                    try {
+                        response = await handler(request);
+                    } catch (Exception e) {
+                        HttpServer.LogCallbackFailure("handler", request, e.Message);
+                    } catch {
+                        HttpServer.LogCallbackFailure("handler", request, "non-Exception throw");
+                    }
+                }
+                HttpResponse finalResp;
+                if (response == null) {
+                    finalResp = HttpResponse.ServerError("internal error");
+                    keepAlive = false;
+                } else {
+                    finalResp = response;
+                }
+                finalResp.SetKeepAlive(keepAlive);
+                bool sent = false;
                 try {
-                    response = await handler(request);
-                } catch (Exception e) {
-                    HttpServer.LogCallbackFailure("handler", request, e.Message);
-                } catch {
-                    HttpServer.LogCallbackFailure("handler", request, "non-Exception throw");
+                    StringBuilder useSb = sb != null ? sb : HttpBufferPool.Rent();
+                    sb = useSb;
+                    int wireAlreadySent;
+                    int wireTotal;
+                    int stage = HttpServer.TryWriteHttp1ResponseSync(writer, finalResp, request,
+                        useSb, binBuf, out binBuf, out sent, out wireAlreadySent, out wireTotal);
+                    if (stage == 1) {
+                        sent = await HttpServer.FinishViewSendAsync(writer, useSb.AsView(), wireAlreadySent);
+                    } else if (stage == 2 && binBuf != null) {
+                        sent = await HttpServer.FinishViewSendAsync(writer,
+                            StringView.FromBytes(binBuf, 0, wireTotal), wireAlreadySent);
+                    } else if (stage == 3 && finalResp.bodyBytes != null) {
+                        sent = await HttpServer.FinishLargeBinaryAsync(writer, useSb.AsView(),
+                            wireAlreadySent, finalResp.bodyBytes, finalResp.BodyLength());
+                    } else if (stage == 4 && finalResp.bodyBytes != null) {
+                        sent = await HttpServer.FinishViewSendAsync(writer,
+                            StringView.FromBytes(finalResp.bodyBytes, 0, finalResp.BodyLength()),
+                            wireAlreadySent);
+                    } else if (stage == 5) {
+                        if (binBuf == null) { binBuf = HttpBufferPool.RentBytes(65536); }
+                        sent = await HttpServer.WriteChunkedHttp1ResponseAsync(writer, finalResp,
+                            request, useSb, binBuf);
+                    }
+                    if (useSb.Length > 131072) {
+                        HttpBufferPool.Return(useSb);
+                        sb = HttpBufferPool.Rent();
+                    }
+                } finally {
+                    finalResp.Dispose();
+                }
+                if (!sent) { break; }
+                Worker.BumpSent();
+                if (!keepAlive) { break; }
+            }
+
+            HttpResponse? failure = HttpServer.Rejection(reject);
+            if (failure != null) {
+                failure.SetKeepAlive(false);
+                try {
+                    StringBuilder useSb = sb != null ? sb : HttpBufferPool.Rent();
+                    sb = useSb;
+                    bool rejSent;
+                    int rejAlready;
+                    int rejTotal;
+                    int rejStage = HttpServer.TryWriteHttp1ResponseSync(writer, failure, null,
+                        useSb, binBuf, out binBuf, out rejSent, out rejAlready, out rejTotal);
+                    if (rejStage == 1) {
+                        bool _ok = await HttpServer.FinishViewSendAsync(writer, useSb.AsView(), rejAlready);
+                    }
+                } finally {
+                    failure.Dispose();
                 }
             }
-            HttpResponse finalResp;
-            if (response == null) {
-                finalResp = HttpResponse.ServerError("internal error");
-                keepAlive = false;
-            } else {
-                finalResp = response;
-            }
-            finalResp.SetKeepAlive(keepAlive);
-            bool sent = false;
-            try {
-                sent = await HttpServer.WriteHttp1Response(writer, finalResp, request);
-            } finally {
-                finalResp.Dispose();
-            }
-            if (!sent) { break; }
-            Worker.BumpSent();
-            if (!keepAlive) { break; }
-        }
-
-        HttpResponse? failure = HttpServer.Rejection(reject);
-        if (failure != null) {
-            failure.SetKeepAlive(false);
-            try {
-                bool sent = await HttpServer.WriteHttp1Response(writer, failure, null);
-            } finally {
-                failure.Dispose();
-            }
+        } finally {
+            if (sb != null) { HttpBufferPool.Return(sb); }
+            if (binBuf != null) { HttpBufferPool.ReturnBytes(binBuf); }
         }
         return 0;
     }
@@ -539,66 +587,219 @@ public class HttpServer : IDisposable {
         return null;
     }
 
-    private static async bool WriteHttp1Response(Http1Writer writer, HttpResponse response, HttpRequest? request) {
+    // 同步写回 HTTP/1.1 响应快路径（零协程帧、零缓冲池锁）：
+    // 返回值：0=已同步完成（结果见 sentOk）；1=sb 视图部分写出需异步续发；
+    // 2=binBuf 合并报文部分写出需异步续发；3=大二进制头部分写出；
+    // 4=大二进制头已完、正文部分写出；5=分块传输需异步流式发送。
+    private static int TryWriteHttp1ResponseSync(Http1Writer writer, HttpResponse response,
+            HttpRequest? request, StringBuilder sb, byte[]? curBinBuf,
+            out byte[]? outBinBuf, out bool sentOk, out int alreadySent, out int totalLen) {
+        outBinBuf = curBinBuf;
+        sentOk = false;
+        alreadySent = 0;
+        totalLen = 0;
+
         int status = response.statusCode;
         bool omitBody = (request != null && request.method == "HEAD")
             || (status >= 100 && status < 200) || status == 204 || status == 304;
+        if (!omitBody && response.framingChunked) {
+            return 5;
+        }
+
         bool binary = response.IsBinary();
-        StringBuilder sb = HttpBufferPool.Rent();
-        try {
-            if (omitBody || binary || response.framingChunked) { response.WriteHeadersTo(sb); }
-            else { response.WriteTo(sb); }
-            StringView wire = sb.AsView();
-            int sent;
-            if (!writer.TrySendViewSync(wire, out sent)) {
-                int rem = await writer.SendViewAsync(wire.Slice(sent, wire.length - sent));
-                sent = sent + rem;
-            }
-            if (sent != wire.length) { return false; }
-        } finally {
-            HttpBufferPool.Return(sb);
-        }
-        if (omitBody) { return true; }
-        if (response.framingChunked) {
-            while (true) {
-                byte[]? piece = null;
-                HttpChunkSource? src = response.chunkSource;
-                if (src != null) {
-                    try {
-                        piece = await src();
-                    } catch (Exception e) {
-                        // Headers are already on the wire. Closing without the
-                        // terminator marks this response as incomplete.
-                        HttpServer.LogCallbackFailure("chunk source", request, e.Message);
-                        return false;
-                    } catch {
-                        HttpServer.LogCallbackFailure("chunk source", request, "non-Exception throw");
-                        return false;
-                    }
-                }
-                if (piece == null || piece.Length == 0) { break; }
-                string prefix = HttpChunkWriter.HexLength(piece.Length) + "\r\n";
-                int prefixSent = await writer.SendTextAsync(prefix);
-                if (prefixSent != prefix.Length) { return false; }
-                int pieceSent = await writer.SendFrameAsync(piece, piece.Length);
-                if (pieceSent != piece.Length) { return false; }
-                string suffix = "\r\n";
-                int suffixSent = await writer.SendTextAsync(suffix);
-                if (suffixSent != suffix.Length) { return false; }
-            }
-            string term = "0\r\n\r\n";
-            int termSent = await writer.SendTextAsync(term);
-            return termSent == term.Length;
-        }
         byte[]? bBytes = response.bodyBytes;
-        if (binary && bBytes != null) {
-            int count = response.BodyLength();
-            if (count > 0) {
-                int sent = await writer.SendFrameAsync(bBytes, count);
-                return sent == count;
+        int bCount = (binary && bBytes != null && !omitBody) ? response.BodyLength() : 0;
+
+        sb.Clear();
+        if (omitBody || binary || response.framingChunked) {
+            response.WriteHeadersTo(sb);
+        } else {
+            response.WriteTo(sb);
+        }
+
+        if (!binary || bBytes == null || bCount <= 0) {
+            StringView wire = sb.AsView();
+            int s;
+            if (writer.TrySendViewSync(wire, out s)) {
+                sentOk = s == wire.length;
+                return 0;
+            }
+            alreadySent = s;
+            totalLen = wire.length;
+            return 1;
+        }
+
+        // 小中体积二进制正文（<= 32 KiB）：头与正文合并进连接级复用缓冲，单次 send() 同步直出。
+        if (bCount <= 32768) {
+            int headLen = sb.Length;
+            int total = headLen + bCount;
+            byte[]? buf = curBinBuf;
+            if (buf == null || buf.Length < total) {
+                if (buf != null) { HttpBufferPool.ReturnBytes(buf); }
+                buf = HttpBufferPool.RentBytes(total);
+                outBinBuf = buf;
+            }
+            Buffer.CopyView(sb.AsView(), buf, 0);
+            Buffer.BlockCopy(bBytes, 0, buf, headLen, bCount);
+            StringView wire = StringView.FromBytes(buf, 0, total);
+            int s;
+            if (writer.TrySendViewSync(wire, out s)) {
+                sentOk = s == total;
+                return 0;
+            }
+            alreadySent = s;
+            totalLen = total;
+            return 2;
+        }
+
+        // 大二进制正文（> 32 KiB）：零拷贝两段同步发送，仅 EAGAIN 时回落异步续发。
+        StringView hWire = sb.AsView();
+        int hs;
+        if (!writer.TrySendViewSync(hWire, out hs)) {
+            alreadySent = hs;
+            totalLen = hWire.length;
+            return 3;
+        }
+        if (hs != hWire.length) {
+            sentOk = false;
+            return 0;
+        }
+        StringView bWire = StringView.FromBytes(bBytes, 0, bCount);
+        int bs;
+        if (writer.TrySendViewSync(bWire, out bs)) {
+            sentOk = bs == bCount;
+            return 0;
+        }
+        alreadySent = bs;
+        totalLen = bCount;
+        return 4;
+    }
+
+    private static async bool FinishViewSendAsync(Http1Writer writer, StringView wire, int alreadySent) {
+        if (alreadySent < 0) { return false; }
+        int rem = await writer.SendViewAsync(wire.Slice(alreadySent, wire.length - alreadySent));
+        if (rem < 0) { return false; }
+        return alreadySent + rem == wire.length;
+    }
+
+    private static async bool FinishLargeBinaryAsync(Http1Writer writer, StringView hWire,
+            int hAlreadySent, byte[] bBytes, int bCount) {
+        if (hAlreadySent < 0) { return false; }
+        int hRem = await writer.SendViewAsync(hWire.Slice(hAlreadySent, hWire.length - hAlreadySent));
+        if (hRem < 0 || hAlreadySent + hRem != hWire.length) { return false; }
+        StringView bWire = StringView.FromBytes(bBytes, 0, bCount);
+        int bs;
+        if (writer.TrySendViewSync(bWire, out bs)) {
+            return bs == bCount;
+        }
+        if (bs < 0) { return false; }
+        int bRem = await writer.SendViewAsync(bWire.Slice(bs, bCount - bs));
+        return bRem >= 0 && bs + bRem == bCount;
+    }
+
+    private static int WriteHexChunkHeader(byte[] dst, int len) {
+        int digits = 0;
+        int tmp = len;
+        while (tmp > 0) {
+            digits = digits + 1;
+            tmp = tmp >> 4;
+        }
+        if (digits == 0) {
+            dst[0] = 48;
+            dst[1] = 13;
+            dst[2] = 10;
+            return 3;
+        }
+        int p = digits;
+        int v = len;
+        while (v > 0) {
+            p = p - 1;
+            int d = v & 15;
+            dst[p] = (byte)(d < 10 ? 48 + d : 87 + d);
+            v = v >> 4;
+        }
+        dst[digits] = 13;
+        dst[digits + 1] = 10;
+        return digits + 2;
+    }
+
+    private static async bool WriteChunkedHttp1ResponseAsync(Http1Writer writer, HttpResponse response,
+            HttpRequest? request, StringBuilder sb, byte[] chunkBuf) {
+        sb.Clear();
+        response.WriteHeadersTo(sb);
+        StringView hWire = sb.AsView();
+        int hs;
+        if (!writer.TrySendViewSync(hWire, out hs)) {
+            int hRem = await writer.SendViewAsync(hWire.Slice(hs, hWire.length - hs));
+            hs = hs + hRem;
+        }
+        if (hs != hWire.length) { return false; }
+
+        while (true) {
+            byte[]? piece = null;
+            HttpChunkSource? src = response.chunkSource;
+            if (src != null) {
+                try {
+                    piece = await src();
+                } catch (Exception e) {
+                    // Headers are already on the wire. Closing without the
+                    // terminator marks this response as incomplete.
+                    HttpServer.LogCallbackFailure("chunk source", request, e.Message);
+                    return false;
+                } catch {
+                    HttpServer.LogCallbackFailure("chunk source", request, "non-Exception throw");
+                    return false;
+                }
+            }
+            if (piece == null || piece.Length == 0) { break; }
+            int plen = piece.Length;
+            if (plen + 14 <= chunkBuf.Length) {
+                int hlen = HttpServer.WriteHexChunkHeader(chunkBuf, plen);
+                Buffer.BlockCopy(piece, 0, chunkBuf, hlen, plen);
+                chunkBuf[hlen + plen] = 13;
+                chunkBuf[hlen + plen + 1] = 10;
+                int total = hlen + plen + 2;
+                StringView cWire = StringView.FromBytes(chunkBuf, 0, total);
+                int cs;
+                if (!writer.TrySendViewSync(cWire, out cs)) {
+                    int cRem = await writer.SendViewAsync(cWire.Slice(cs, total - cs));
+                    cs = cs + cRem;
+                }
+                if (cs != total) { return false; }
+            } else {
+                int hlen = HttpServer.WriteHexChunkHeader(chunkBuf, plen);
+                StringView pWire = StringView.FromBytes(chunkBuf, 0, hlen);
+                int ps;
+                if (!writer.TrySendViewSync(pWire, out ps)) {
+                    int pRem = await writer.SendViewAsync(pWire.Slice(ps, hlen - ps));
+                    ps = ps + pRem;
+                }
+                if (ps != hlen) { return false; }
+
+                StringView dWire = StringView.FromBytes(piece, 0, plen);
+                int ds;
+                if (!writer.TrySendViewSync(dWire, out ds)) {
+                    int dRem = await writer.SendViewAsync(dWire.Slice(ds, plen - ds));
+                    ds = ds + dRem;
+                }
+                if (ds != plen) { return false; }
+
+                StringView sWire = StringView.FromString("\r\n");
+                int ss;
+                if (!writer.TrySendViewSync(sWire, out ss)) {
+                    int sRem = await writer.SendViewAsync(sWire.Slice(ss, sWire.length - ss));
+                    ss = ss + sRem;
+                }
+                if (ss != sWire.length) { return false; }
             }
         }
-        return true;
+        StringView term = StringView.FromString("0\r\n\r\n");
+        int ts;
+        if (!writer.TrySendViewSync(term, out ts)) {
+            int tRem = await writer.SendViewAsync(term.Slice(ts, term.length - ts));
+            ts = ts + tRem;
+        }
+        return ts == term.length;
     }
 
     // 停止服务器：逐分片快照活跃套接字并在锁外发 ShutdownBoth 唤醒在途读写，
