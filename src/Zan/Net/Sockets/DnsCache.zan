@@ -1,99 +1,194 @@
 using System;
+using System.Collections.Generic;
+using System.Threading;
 
 namespace Zan.Net.Sockets;
 
 // 线程与协程安全的进程内 DNS 解析结果缓存。
 // 高并发场景下（如微服务/API网关每秒数千次向同一域名建连）避免反复触发
 // 同步 getaddrinfo 系统调用与阻塞调度器，杜绝 DNS 请求风暴。
-// 默认 TTL 为 60 秒，最大容量 256 条，支持在建连失败时主动驱逐失效记录。
+// 采用 16 分片原生互斥锁 + 64B 缓存行填充 + 零字符串分配 (host, port) 哈希查找，
+// 消除单全局监视器锁与每次 Lookup 的 3 次临时字符串分配。
+// 默认 TTL 为 60 秒，总容量 256 条（16 分片 × 16 条），支持在建连失败时主动驱逐失效记录。
 public class DnsCache {
-    private static Dictionary<string, DnsCacheEntry> entries = new Dictionary<string, DnsCacheEntry>();
-    private static object gate = new object();
-    private const int MaxEntries = 256;
+    private static const int ShardCount = 16;
+    private static const int MaxEntriesPerShard = 16; // 16 * 16 = 256 total
     private const long DefaultTtlMs = 60000L;
     private const int RecordSize = 32;
-    private static string? oldest = null;
-    private static string? newest = null;
 
-    // 所有记录 TTL 相同，锁内写入顺序就是到期顺序。查找不改变期限。
-    private static void Unlink(string key, DnsCacheEntry entry) {
-        string? prev = entry.previousKey;
-        string? next = entry.nextKey;
-        if (prev == null) { DnsCache.oldest = next; }
-        else { DnsCache.entries[prev].nextKey = next; }
-        if (next == null) { DnsCache.newest = prev; }
-        else { DnsCache.entries[next].previousKey = prev; }
-        DnsCache.entries.Remove(key);
+    private static DnsCacheShard[] shards = DnsCache.MakeShards();
+
+    private static DnsCacheShard[] MakeShards() {
+        DnsCacheShard[] arr = new DnsCacheShard[DnsCache.ShardCount];
+        for (int i = 0; i < arr.Length; i = i + 1) {
+            arr[i] = new DnsCacheShard();
+        }
+        return arr;
     }
 
-    private static string MakeKey(string host, int port) {
-        if (host == null) { host = ""; }
-        return host.ToLowerAscii() + ":" + Convert.ToString(port);
+    private static int HashHostPort(string host, int port) {
+        int h = 0x811C9DC5;
+        unchecked {
+            int n = host.Length;
+            if (n > 0) {
+                Span<byte> hb = new Span<byte>((nint)host, n);
+                for (int i = 0; i < n; i = i + 1) {
+                    int c = hb[i] & 255;
+                    if (c >= 65 && c <= 90) { c = c + 32; }
+                    h = ((h ^ c) * 16777619) & 1073741823;
+                }
+            }
+            h = ((h ^ 58) * 16777619) & 1073741823;
+            h = ((h ^ (port & 255)) * 16777619) & 1073741823;
+            h = ((h ^ ((port >> 8) & 255)) * 16777619) & 1073741823;
+        }
+        return h;
     }
 
-    // 查询缓存。若命中且未过期，将 records 拷贝到 outRecords 并返回地址数量；否则返回 0。
-    public static int Lookup(string host, int port, byte[] outRecords) {
-        if (host == null || host.Length == 0 || outRecords == null || outRecords.Length < RecordSize) { return 0; }
-        string key = DnsCache.MakeKey(host, port);
-        DnsCacheEntry found;
-        lock (DnsCache.gate) {
-            if (!DnsCache.entries.TryGetValue(key, out found)) { return 0; }
-            if (Stopwatch.GetMilliseconds() >= found.expiryMs) {
-                DnsCache.Unlink(key, found);
-                return 0;
+    // lowerHost 已规范化为 ASCII 小写；零分配不区分大小写比对。
+    private static bool HostEqualsIgnoreCase(string lowerHost, string queryHost) {
+        int n = lowerHost.Length;
+        if (n != queryHost.Length) { return false; }
+        if (n == 0) { return true; }
+        Span<byte> lb = new Span<byte>((nint)lowerHost, n);
+        Span<byte> qb = new Span<byte>((nint)queryHost, n);
+        for (int i = 0; i < n; i = i + 1) {
+            int lc = lb[i] & 255;
+            int qc = qb[i] & 255;
+            if (lc != qc) {
+                if (qc >= 65 && qc <= 90) { qc = qc + 32; }
+                if (lc != qc) { return false; }
             }
         }
+        return true;
+    }
+
+    // 查询缓存（分片原生互斥锁 + 零临时字符串分配）。
+    // 若命中且未过期，将 records 拷贝到 outRecords 并返回地址数量；否则返回 0。
+    public static int Lookup(string host, int port, byte[] outRecords) {
+        if (host == null || host.Length == 0 || outRecords == null || outRecords.Length < RecordSize) { return 0; }
+        DnsCacheShard[] sh = DnsCache.shards;
+        if (sh == null) { return 0; }
+        int hash = DnsCache.HashHostPort(host, port);
+        DnsCacheShard shard = sh[hash & 15];
+        DnsCacheEntry? found = null;
+
+        Mutex.Lock(shard.mu);
+        List<DnsCacheEntry> items = shard.items;
+        int n = items.Count;
+        for (int i = 0; i < n; i = i + 1) {
+            DnsCacheEntry e = items[i];
+            if (e.hash == hash && e.port == port && DnsCache.HostEqualsIgnoreCase(e.host, host)) {
+                if (Stopwatch.GetMilliseconds() >= e.expiryMs) {
+                    items.RemoveAt(i);
+                } else {
+                    found = e;
+                }
+                break;
+            }
+        }
+        Mutex.Unlock(shard.mu);
+
+        if (found == null) { return 0; }
         // 只复制完整记录。锁外持有不可变的地址数组，替换和清空不影响本次读取。
         int count = found.count;
-        if (count > outRecords.Length / RecordSize) { count = outRecords.Length / RecordSize; }
+        int maxCount = outRecords.Length / RecordSize;
+        if (count > maxCount) { count = maxCount; }
         Buffer.BlockCopy(found.records, 0, outRecords, 0, count * RecordSize);
         return count;
     }
 
     public static void Store(string host, int port, byte[] records, int count) {
         if (host == null || host.Length == 0 || records == null || count <= 0) { return; }
-        if (count > records.Length / RecordSize) { count = records.Length / RecordSize; }
+        int maxRecs = records.Length / RecordSize;
+        if (count > maxRecs) { count = maxRecs; }
         if (count == 0) { return; }
+        DnsCacheShard[] sh = DnsCache.shards;
+        if (sh == null) { return; }
+
         int copyLen = count * RecordSize;
-        string key = DnsCache.MakeKey(host, port);
+        string lowerHost = host.ToLowerAscii();
+        int hash = DnsCache.HashHostPort(lowerHost, port);
         byte[] copy = new byte[copyLen];
         Buffer.BlockCopy(records, 0, copy, 0, copyLen);
-        DnsCacheEntry entry = new DnsCacheEntry(copy, count, 0L);
-        lock (DnsCache.gate) {
-            long now = Stopwatch.GetMilliseconds();
-            DnsCacheEntry existing;
-            if (DnsCache.entries.TryGetValue(key, out existing)) { DnsCache.Unlink(key, existing); }
-            while (true) {
-                string? first = DnsCache.oldest;
-                if (first == null) { break; }
-                DnsCacheEntry head = DnsCache.entries[first];
-                if (head.expiryMs > now && DnsCache.entries.Count < MaxEntries) { break; }
-                DnsCache.Unlink(first, head);
+        DnsCacheEntry entry = new DnsCacheEntry(lowerHost, port, hash, copy, count, 0L);
+
+        DnsCacheShard shard = sh[hash & 15];
+        Mutex.Lock(shard.mu);
+        long now = Stopwatch.GetMilliseconds();
+        List<DnsCacheEntry> items = shard.items;
+        // 若已有同键条目，先移除以便按最新写入顺序追加到尾部。
+        for (int i = 0; i < items.Count; i = i + 1) {
+            DnsCacheEntry existing = items[i];
+            if (existing.hash == hash && existing.port == port && existing.host == lowerHost) {
+                items.RemoveAt(i);
+                break;
             }
-            entry.expiryMs = now + DefaultTtlMs;
-            string? curNewest = DnsCache.newest;
-            entry.previousKey = curNewest;
-            if (curNewest != null) { DnsCache.entries[curNewest].nextKey = key; }
-            else { DnsCache.oldest = key; }
-            DnsCache.newest = key;
-            DnsCache.entries[key] = entry;
         }
+        // 所有记录 TTL 相同，列表顺序即到期顺序：从头部驱逐已过期或超容条目。
+        while (items.Count > 0) {
+            DnsCacheEntry head = items[0];
+            if (head.expiryMs > now && items.Count < DnsCache.MaxEntriesPerShard) { break; }
+            items.RemoveAt(0);
+        }
+        entry.expiryMs = now + DefaultTtlMs;
+        items.Add(entry);
+        Mutex.Unlock(shard.mu);
     }
 
     public static void Invalidate(string host, int port) {
         if (host == null || host.Length == 0) { return; }
-        string key = DnsCache.MakeKey(host, port);
-        lock (DnsCache.gate) {
-            DnsCacheEntry found;
-            if (DnsCache.entries.TryGetValue(key, out found)) { DnsCache.Unlink(key, found); }
+        DnsCacheShard[] sh = DnsCache.shards;
+        if (sh == null) { return; }
+        int hash = DnsCache.HashHostPort(host, port);
+        DnsCacheShard shard = sh[hash & 15];
+        Mutex.Lock(shard.mu);
+        List<DnsCacheEntry> items = shard.items;
+        for (int i = 0; i < items.Count; i = i + 1) {
+            DnsCacheEntry e = items[i];
+            if (e.hash == hash && e.port == port && DnsCache.HostEqualsIgnoreCase(e.host, host)) {
+                items.RemoveAt(i);
+                break;
+            }
         }
+        Mutex.Unlock(shard.mu);
     }
 
     public static void Clear() {
-        lock (DnsCache.gate) {
-            DnsCache.entries.Clear();
-            DnsCache.oldest = null;
-            DnsCache.newest = null;
+        DnsCacheShard[] sh = DnsCache.shards;
+        if (sh == null) { return; }
+        for (int i = 0; i < sh.Length; i = i + 1) {
+            DnsCacheShard shard = sh[i];
+            if (shard == null) { continue; }
+            Mutex.Lock(shard.mu);
+            shard.items.Clear();
+            Mutex.Unlock(shard.mu);
         }
+    }
+}
+
+internal class DnsCacheShard {
+    public nint mu;
+    public List<DnsCacheEntry> items;
+    private long pad0;
+    private long pad1;
+    private long pad2;
+    private long pad3;
+    private long pad4;
+    private long pad5;
+    private long pad6;
+    private long pad7;
+
+    public DnsCacheShard() {
+        this.mu = Mutex.Create();
+        this.items = new List<DnsCacheEntry>();
+        this.pad0 = 0L;
+        this.pad1 = 0L;
+        this.pad2 = 0L;
+        this.pad3 = 0L;
+        this.pad4 = 0L;
+        this.pad5 = 0L;
+        this.pad6 = 0L;
+        this.pad7 = 0L;
     }
 }

@@ -1,19 +1,20 @@
 namespace Zan.Net.Sockets;
 
-// DNS 解析条目容器：持有序列化后的 sockaddr 记录数组与到期时间戳。
+// DNS 解析条目容器：持有规范化主机名、端口、哈希、序列化 sockaddr 数组与到期时间戳。
 internal class DnsCacheEntry {
+    internal string host;
+    internal int port;
+    internal int hash;
     public byte[] records;
     public int count;
     public long expiryMs;
-    // 用相邻键串联写入顺序，避免条目互相持有形成 ARC 环。
-    internal string? previousKey;
-    internal string? nextKey;
 
-    public DnsCacheEntry(byte[] rec, int cnt, long exp) {
+    public DnsCacheEntry(string h, int p, int hashVal, byte[] rec, int cnt, long exp) {
+        this.host = h;
+        this.port = p;
+        this.hash = hashVal;
         this.records = rec;
         this.count = cnt;
         this.expiryMs = exp;
-        this.previousKey = null;
-        this.nextKey = null;
     }
 }
