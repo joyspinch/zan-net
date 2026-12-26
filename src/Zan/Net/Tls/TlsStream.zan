@@ -468,8 +468,7 @@ public class TlsStream : IDisposable {
 
             lock (this.ioSync) {
                 if (!this.open || this.engine == null) { return -1; }
-                this.engine.FeedNetwork(this.scratch, 0, got);
-                int step = this.engine.Step();
+                int step = this.engine.FeedAndStep(this.scratch, 0, got);
                 if (step < 0) { return -1; }
 
                 int avail = this.engine.AvailableAppData();
@@ -635,9 +634,14 @@ public class TlsStream : IDisposable {
             }
             int iter = 0;
             while (iter < 4) {
-                long raw = Socket.ReactorRecvPtr(this.sock, (nint)this.scratch, (long)SCRATCH, 0);
+                byte[] inBuf = this.engine.PrepareInNet(32768);
+                int inTail = this.engine.InNetTail();
+                int inCap = inBuf.Length - inTail;
+                if (inCap <= 0) { return -2; }
+                if (inCap > SCRATCH) { inCap = SCRATCH; }
+                long raw = Socket.ReactorRecvPtr(this.sock, (nint)inBuf + (nint)inTail, (long)inCap, 0);
                 if (raw > 0) {
-                    this.engine.FeedNetwork(this.scratch, 0, (int)raw);
+                    this.engine.CommitInNet((int)raw);
                     step = this.engine.Step();
                     if (step < 0) {
                         return -2;
@@ -698,9 +702,14 @@ public class TlsStream : IDisposable {
             }
             int iter = 0;
             while (iter < 4) {
-                long raw = Socket.ReactorRecvPtr(this.sock, (nint)this.scratch, (long)SCRATCH, 0);
+                byte[] inBuf = this.engine.PrepareInNet(32768);
+                int inTail = this.engine.InNetTail();
+                int inCap = inBuf.Length - inTail;
+                if (inCap <= 0) { return -2; }
+                if (inCap > SCRATCH) { inCap = SCRATCH; }
+                long raw = Socket.ReactorRecvPtr(this.sock, (nint)inBuf + (nint)inTail, (long)inCap, 0);
                 if (raw > 0) {
-                    this.engine.FeedNetwork(this.scratch, 0, (int)raw);
+                    this.engine.CommitInNet((int)raw);
                     step = this.engine.Step();
                     if (step < 0) {
                         return -2;
