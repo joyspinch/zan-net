@@ -76,14 +76,14 @@ public partial class Worker {
     private static string logDir = "logs";
     private static string logPattern = "{yyyy}{MM}/{dd}.log";
 
-    // 本进程累计服务的请求/消息数（workerman 风格 `status` 统计），16 分片消除多核原子争用。
-    private static AtomicInt[] statRequestsShards = Worker.MakeStatShards();
-    private static AtomicInt[] statSentShards = Worker.MakeStatShards();
+    // 本进程累计服务的请求/消息数（workerman 风格 `status` 统计），16 分片各占独立 128B 缓存行消除多核伪共享。
+    private static WorkerStatShard[] statRequestsShards = Worker.MakeStatShards();
+    private static WorkerStatShard[] statSentShards = Worker.MakeStatShards();
 
-    private static AtomicInt[] MakeStatShards() {
-        AtomicInt[] arr = new AtomicInt[16];
+    private static WorkerStatShard[] MakeStatShards() {
+        WorkerStatShard[] arr = new WorkerStatShard[16];
         for (int i = 0; i < 16; i = i + 1) {
-            arr[i] = new AtomicInt(0);
+            arr[i] = new WorkerStatShard();
         }
         return arr;
     }
@@ -1132,5 +1132,38 @@ public partial class Worker {
         } finally {
             Socket.Close(sock);
         }
+    }
+}
+
+// 128B 缓存行隔离单调统计分片（覆盖 x86-64 64B 与 Apple Silicon/ARM64 128B 缓存行，消除多核原子伪共享）。
+[ThreadSafe]
+internal class WorkerStatShard {
+    private long value;
+    private long pad0;
+    private long pad1;
+    private long pad2;
+    private long pad3;
+    private long pad4;
+    private long pad5;
+    private long pad6;
+    private long pad7;
+    private long pad8;
+    private long pad9;
+    private long pad10;
+    private long pad11;
+    private long pad12;
+    private long pad13;
+    private long pad14;
+
+    public WorkerStatShard() {
+        Atomic.Store(ref this.value, 0L, MemoryOrder.Relaxed);
+    }
+
+    public long Increment() {
+        return Atomic.FetchAdd(ref this.value, 1L, MemoryOrder.Relaxed) + 1L;
+    }
+
+    public long Load() {
+        return Atomic.Load(ref this.value, MemoryOrder.Relaxed);
     }
 }

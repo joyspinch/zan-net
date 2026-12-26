@@ -146,7 +146,11 @@ public class Http2ServerConnection : IDisposable {
             int pendPos = 0;
             while (this.connected && !this.framer.Closed()) {
                 if (this.framer.pend.length - pendPos < 9) {
-                    await this.EndBatchAndFlushAsync();
+                    int partialLen;
+                    long partialSr;
+                    int flushRc = this.TryEndBatchAndFlushSync(out partialLen, out partialSr);
+                    if (flushRc == 0) { await this.EndBatchAndFlushAsync(); }
+                    else if (flushRc < 0) { await this.FinishSyncFlushAsync(partialLen, partialSr); }
                     if (pendPos > 0) { this.framer.Consume(pendPos); pendPos = 0; }
                     while (this.framer.pend.length < 9) {
                         if (!this.framer.TryFillSync(ReadAheadBytes)) {
@@ -178,7 +182,11 @@ public class Http2ServerConnection : IDisposable {
                 }
                 int needBytes = 9 + frame.length;
                 if (this.framer.pend.length - pendPos < needBytes) {
-                    await this.EndBatchAndFlushAsync();
+                    int partialLen;
+                    long partialSr;
+                    int flushRc = this.TryEndBatchAndFlushSync(out partialLen, out partialSr);
+                    if (flushRc == 0) { await this.EndBatchAndFlushAsync(); }
+                    else if (flushRc < 0) { await this.FinishSyncFlushAsync(partialLen, partialSr); }
                     if (pendPos > 0) { this.framer.Consume(pendPos); pendPos = 0; }
                     while (this.framer.pend.length < needBytes) {
                         if (!this.framer.TryFillSync(ReadAheadBytes)) {
@@ -192,7 +200,7 @@ public class Http2ServerConnection : IDisposable {
                     Buffer.CopyView(new StringView(this.framer.pend.data + (nint)(pendPos + 9), frame.length), payload, 0);
                 }
                 pendPos = pendPos + needBytes;
-                if (this.framer.pend.length - pendPos >= 9) {
+                if (!this.batching && this.framer.pend.length - pendPos >= 9) {
                     this.SetBatching(true);
                 }
                 int fastAction = this.TryDispatchFrameFast(frame, payload);
@@ -697,6 +705,38 @@ public class Http2ServerConnection : IDisposable {
     private void SetBatching(bool on) {
         lock (this.pendingStreams) {
             this.batching = on;
+        }
+    }
+    // 同步合批刷出快路径：零协程帧完成 sendSyncFn 写出。
+    // 返回 1=已完成（或无待刷字节），0=发送锁竞争或无 syncSender 需走异步，-1=已持锁且部分写出需 FinishSyncFlushAsync。
+    private int TryEndBatchAndFlushSync(out int partialLen, out long partialSr) {
+        partialLen = 0;
+        partialSr = 0L;
+        int blen = 0;
+        lock (this.pendingStreams) {
+            this.batching = false;
+            if (this.disposed || !this.connected) { return 1; }
+            if (this.sendBusy || this.sendWaiters.Count() > 0) { return 0; }
+            blen = this.batchLen;
+            if (blen <= 0) { return 1; }
+            if (this.sendSyncFn == null) { return 0; }
+            this.sendBusy = true;
+            this.batchLen = 0;
+        }
+        long sr = this.sendSyncFn(new StringView((nint)this.batchBuf, blen));
+        if (sr == (long)blen) {
+            this.ReleaseSendGate();
+            return 1;
+        }
+        partialLen = blen;
+        partialSr = sr;
+        return -1;
+    }
+    private async Task FinishSyncFlushAsync(int blen, long sr) {
+        try {
+            await this.SendUnlockedFromSyncResultAsync(this.batchBuf, blen, sr);
+        } finally {
+            this.ReleaseSendGate();
         }
     }
     private async Task EndBatchAndFlushAsync() {
