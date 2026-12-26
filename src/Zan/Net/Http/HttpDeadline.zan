@@ -12,6 +12,7 @@ public class HttpDeadline {
     public static AtomicInt sweepingFlag = new AtomicInt(0);
     // 仅作扫描器的缓存；Touch 会先刷新它，不能使用上一次 sweep 的旧值。
     public static long nowMs = 0;
+    public static AtomicInt coarseNowMs = new AtomicInt(0);
     private static long sweepTask = 0;
 
     // 注册一个连接并返回带 generation 的 token；
@@ -28,6 +29,7 @@ public class HttpDeadline {
         if (s == null) { return null; }
         lock (s) {
             nowMs = Stopwatch.GetMilliseconds();
+            coarseNowMs.Store(nowMs);
             int phase = timeoutMs;
             if (phase <= 0) { phase = totalMs; }
             if (totalMs > 0 && phase > totalMs) { phase = totalMs; }
@@ -81,8 +83,16 @@ public class HttpDeadline {
             long expectedGen = (((long)token.generation) << 1) | (long)1;
             if (fast.stateGen.Load() != expectedGen) { return; }
             if (fast.firedFlag.Load() != 0) { return; }
-            long now = Stopwatch.GetMilliseconds();
             long curDeadline = fast.deadlineMs.Load();
+            long coarse = HttpDeadline.coarseNowMs.Load();
+            if (coarse > 0 && timeoutMs >= 2000) {
+                if (fast.totalDeadline == 0) {
+                    if (curDeadline - coarse > (long)timeoutMs - 1000L) { return; }
+                } else if (curDeadline == fast.totalDeadline && curDeadline - coarse > 2000L) {
+                    return;
+                }
+            }
+            long now = Stopwatch.GetMilliseconds();
             if (now >= curDeadline) {
                 nint sock = fast.sock;
                 if (fast.stateGen.Load() == expectedGen
@@ -213,6 +223,7 @@ public class HttpDeadline {
             lock (slot) {
                 if (!token.disarmed && slot.generation == token.generation && slot.paused) {
                     long now = Stopwatch.GetMilliseconds();
+                    coarseNowMs.Store(now);
                     int phase = timeoutMs;
                     if (phase <= 0) { phase = totalMs; }
                     if (totalMs > 0 && phase > totalMs) { phase = totalMs; }
@@ -298,6 +309,7 @@ public class HttpDeadline {
         bool hasActive = false;
         lock (s) {
             nowMs = Stopwatch.GetMilliseconds();
+            coarseNowMs.Store(nowMs);
             int n = s.Count;
             for (int i = 0; i < n; i = i + 1) {
                 HttpDeadlineSlot slot = s[i];

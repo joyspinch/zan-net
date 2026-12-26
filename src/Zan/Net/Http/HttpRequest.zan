@@ -138,7 +138,7 @@ public class HttpRequest {
         return true;
     }
 
-    private static bool ParseRequestLineSpan(HttpRequest req, StringView head, Span<byte> buf, int len, out int lineEnd) {
+    private static bool ParseRequestLineSpan(HttpRequest req, StringView head, Span<byte> buf, int len, string prevPath, out int lineEnd) {
         lineEnd = 0;
         for (; lineEnd < len && buf[lineEnd] != 10; lineEnd = lineEnd + 1) {
         }
@@ -239,6 +239,8 @@ public class HttpRequest {
                 req.path = "/";
             } else if (plen == 0) {
                 req.path = "";
+            } else if (prevPath != null && prevPath.Length == plen && head.Slice(pathStart, plen).Equals(prevPath)) {
+                req.path = prevPath;
             } else {
                 req.path = head.Slice(pathStart, plen).ToString();
             }
@@ -257,6 +259,8 @@ public class HttpRequest {
                 req.path = "/";
             } else if (plen == 0) {
                 req.path = "";
+            } else if (prevPath != null && prevPath.Length == plen && head.Slice(pathStart, plen).Equals(prevPath)) {
+                req.path = prevPath;
             } else {
                 req.path = head.Slice(pathStart, plen).ToString();
             }
@@ -430,6 +434,7 @@ public class HttpRequest {
     }
 
     private static void ParseViewIntoCore(StringView head, HttpRequest req, bool keepRawHeaders) {
+        string prevPath = req.path;
         string prevHost = req.host;
         string prevCt = req.contentType;
         string prevUa = req.userAgent;
@@ -439,7 +444,7 @@ public class HttpRequest {
         Span<byte> buf = new Span<byte>(head.ptr, len);
 
         int lineEnd = 0;
-        if (!HttpRequest.ParseRequestLineSpan(req, head, buf, len, out lineEnd)) {
+        if (!HttpRequest.ParseRequestLineSpan(req, head, buf, len, prevPath, out lineEnd)) {
             req.parseStatus = 400;
             return;
         }
