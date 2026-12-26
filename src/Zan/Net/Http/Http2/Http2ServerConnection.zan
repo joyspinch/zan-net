@@ -13,6 +13,8 @@ public class Http2ServerConnection : IDisposable {
     private Http2SendFn sendFn;
     private Http1SendViewSyncFn sendSyncFn;
     private HttpRequestHandler handler;
+    private Http2SyncRequestHandler syncHandler;
+    private HttpRequest syncReq;
     private HpackContext inboundHpack;
     private HpackContext outboundHpack;
     private Queue<AsyncGate> sendWaiters;
@@ -91,6 +93,9 @@ public class Http2ServerConnection : IDisposable {
     }
     public void SetSyncSender(Http1SendViewSyncFn sendSync) {
         this.sendSyncFn = sendSync;
+    }
+    public void SetSyncHandler(Http2SyncRequestHandler syncHandler) {
+        this.syncHandler = syncHandler;
     }
     private static const int ReadAheadBytes = 32768;
     public static bool TryReadExactSync(HttpFramer framer, byte[] buffer, int count) {
@@ -285,7 +290,45 @@ public class Http2ServerConnection : IDisposable {
             }
             int declared = Http2HeaderBlock.ValidateCount(this.reqHeadersScratch, hdrCount, true);
             if (declared > this.maxRequestBytes) { throw new IOException("HTTP2 request body limit"); }
-            HttpRequest req = this.BuildRequestCount(this.reqHeadersScratch, hdrCount);
+            if (this.headerBlock.endStream && declared <= 0 && !this.measureStreams && this.syncHandler != null) {
+                lock (this.pendingStreams) {
+                    if (this.pendingStreams.Count >= this.maxConcurrentStreams) { throw new IOException("HTTP2 active stream limit"); }
+                }
+                HttpRequest sreq = this.syncReq;
+                if (sreq == null) {
+                    sreq = new HttpRequest();
+                    this.syncReq = sreq;
+                }
+                sreq = this.BuildRequestCount(this.reqHeadersScratch, hdrCount, sreq);
+                HttpResponse syncResp = null;
+                bool syncHandled = false;
+                try {
+                    syncHandled = this.syncHandler(sreq, out syncResp);
+                } catch (Exception _syncEx) {
+                    syncResp = HttpResponse.ServerError("Internal Server Error");
+                    syncHandled = true;
+                }
+                if (syncHandled) {
+                    if (syncResp == null) { syncResp = HttpResponse.NotFound(); }
+                    if (this.TryRespondInlineFast(frame.streamId, sreq, syncResp)) {
+                        return 0;
+                    }
+                }
+                // 异步路由或发送缓冲满/大响应：将 sreq 所有权移交异步流并清空复用槽
+                this.syncReq = null;
+                Http2ServerStream fstream = null;
+                lock (this.pendingStreams) {
+                    if (this.pendingStreams.Count >= this.maxConcurrentStreams) { throw new IOException("HTTP2 active stream limit"); }
+                    fstream = new Http2ServerStream(frame.streamId, sreq);
+                    fstream.declaredLength = declared;
+                    fstream.outboundStreamWindow = this.initialStreamWindow;
+                    fstream.complete = true;
+                    this.pendingStreams.Add(fstream);
+                }
+                this.lastStreamTask = Task.Spawn(this.ProcessAndRespondStreamAsync(fstream, syncHandled ? syncResp : null));
+                return 0;
+            }
+            HttpRequest req = this.BuildRequestCount(this.reqHeadersScratch, hdrCount, null);
             if (this.measureStreams) { req.StreamHeadersUs = Stopwatch.GetMicroseconds(); }
             Http2ServerStream stream = null;
             lock (this.pendingStreams) {
@@ -299,7 +342,7 @@ public class Http2ServerConnection : IDisposable {
                 if (declared > 0) { throw new IOException("HTTP2 content-length mismatch"); }
                 if (this.measureStreams) { stream.request.StreamReadyUs = Stopwatch.GetMicroseconds(); }
                 stream.complete = true;
-                this.lastStreamTask = Task.Spawn(this.ProcessAndRespondStreamAsync(stream));
+                this.lastStreamTask = Task.Spawn(this.ProcessAndRespondStreamAsync(stream, null));
             }
             return 0;
         } else if (frame.type == Http2FrameType.DATA) {
@@ -454,8 +497,26 @@ public class Http2ServerConnection : IDisposable {
             }
         }
     }
-    private HttpRequest BuildRequestCount(List<HpackHeader> headers, int count) {
-        HttpRequest req = new HttpRequest();
+    private HttpRequest BuildRequestCount(List<HpackHeader> headers, int count, HttpRequest reuse = null) {
+        HttpRequest req = reuse != null ? reuse : new HttpRequest();
+        if (reuse != null) {
+            req.method = "";
+            req.path = "";
+            req.queryString = "";
+            req.host = "";
+            req.contentType = "";
+            req.authorization = "";
+            req.cookie = "";
+            req.userAgent = "";
+            req.contentLength = 0;
+            req.body = "";
+            req.bodyLength = 0;
+            req.rawHeaders = "";
+            req.parseStatus = 0;
+            req.StreamHeadersUs = 0;
+            req.StreamReadyUs = 0;
+            req.StreamCompletion = null;
+        }
         req.version = "HTTP/2.0";
         req.keepAlive = true;
         StringBuilder raw = this.rawHeadersSb;
@@ -490,21 +551,23 @@ public class Http2ServerConnection : IDisposable {
         req.rawHeaders = raw.Length > 0 ? raw.ToString() : "";
         return req;
     }
-    private async void ProcessAndRespondStreamAsync(Http2ServerStream stream) {
+    private async void ProcessAndRespondStreamAsync(Http2ServerStream stream, HttpResponse precomputed = null) {
         int status = 0;
         string outcome = "stream_closed";
         long sendStartUs = 0;
         long sendEndUs = 0;
         try {
             if (!this.connected || stream.reset) { return; }
-            HttpResponse response = null;
-            try {
-                if (this.handler != null) { response = await this.handler(stream.request); }
-                else { response = HttpResponse.Ok("<h1>Zan HTTP/2 Server</h1>"); }
-            } catch (Exception ex) {
-                // Request boundary: application failures become a generic 500.
-                outcome = "application_exception";
-                response = HttpResponse.ServerError("Internal Server Error");
+            HttpResponse response = precomputed;
+            if (response == null) {
+                try {
+                    if (this.handler != null) { response = await this.handler(stream.request); }
+                    else { response = HttpResponse.Ok("<h1>Zan HTTP/2 Server</h1>"); }
+                } catch (Exception ex) {
+                    // Request boundary: application failures become a generic 500.
+                    outcome = "application_exception";
+                    response = HttpResponse.ServerError("Internal Server Error");
+                }
             }
             if (response == null) { response = HttpResponse.NotFound(); }
             status = response.statusCode;
@@ -658,43 +721,8 @@ public class Http2ServerConnection : IDisposable {
                 if (preReserved) { this.RefundWindow(stream, length); preReserved = false; }
                 return false;
             }
-            List<HpackHeader> headers = this.respHeadersScratch;
-            headers.Clear();
-            if (response.statusCode == 200) {
-                headers.Add(this.respStatus200H);
-            } else {
-                this.respStatusOtherH.value = Convert.ToString(response.statusCode);
-                headers.Add(this.respStatusOtherH);
-            }
-            if (response.contentType != null && response.contentType.Length > 0) {
-                this.respTypeH.value = response.contentType;
-                headers.Add(this.respTypeH);
-            }
-            this.respLenH.value = Http2ServerConnection.LenToStr(length);
-            headers.Add(this.respLenH);
-            bool hasCustomHeaders = response.headers != null && response.headers.Count > 0;
-            if (hasCustomHeaders) {
-                for (int i = 0; i < response.headers.Count; i = i + 1) {
-                    string line = response.headers[i];
-                    int colon = line.IndexOf(":");
-                    if (colon <= 0) { throw new IOException("Invalid HTTP2 response header"); }
-                    string name = line.Substring(0, colon).ToLower();
-                    string value = line.Substring(colon + 1).Trim();
-                    if (name == "content-length" || name == "content-type") { continue; }
-                    headers.Add(new HpackHeader(name, value));
-                }
-                Http2HeaderBlock.Validate(headers, false);
-            } else if (response.statusCode < 200 || response.statusCode > 599) {
-                Http2HeaderBlock.Validate(headers, false);
-            }
-            int headerBytes = 0;
-            for (int i = 0; i < headers.Count; i = i + 1) {
-                headerBytes = headerBytes + headers[i].name.Length + headers[i].value.Length + 32;
-                if (headerBytes > this.maxHeaderBytes || headers.Count > 128) { throw new IOException("HTTP2 response headers limit"); }
-            }
             int encLen = 0;
-            byte[] encoded = this.outboundHpack.EncodeHeadersInto(headers, false, this.hpackScratchBuf, out encLen);
-            this.hpackScratchBuf = encoded;
+            byte[] encoded = this.EncodeResponseHeadersFast(response, length, out encLen);
             if (!noBody && encLen <= 16384 && length <= 16384 && (preReserved || this.ReserveWindow(stream, length))) {
                 preReserved = false;
                 int totalLen = 18 + encLen + length;
@@ -919,10 +947,177 @@ public class Http2ServerConnection : IDisposable {
             connection.Dispose();
         }
     }
-    public static async int ServeTlsAsync(Http2SendFn sendFn, HttpRequestHandler handler, HttpFramer framer, int maxHeaderBytes, int maxRequestBytes, int timeoutMs, bool measureStreams = false, Http1SendViewSyncFn sendSync = null) {
+    private static byte[] WriteHpackStrFast(byte[] buf, ref int pos, string s) {
+        int slen = s.Length;
+        int need = pos + slen + 8;
+        if (need > buf.Length) {
+            int cap = buf.Length > 0 ? buf.Length * 2 : 256;
+            while (cap < need) { cap = cap * 2; }
+            byte[] grown = new byte[cap];
+            if (pos > 0) { Buffer.BlockCopy(buf, 0, grown, 0, pos); }
+            buf = grown;
+        }
+        if (slen < 127) {
+            buf[pos] = (byte)slen;
+            pos = pos + 1;
+        } else {
+            buf[pos] = (byte)127;
+            pos = pos + 1;
+            int v = slen - 127;
+            while (v >= 128) {
+                buf[pos] = (byte)((v & 127) | 128);
+                pos = pos + 1;
+                v = v >> 7;
+            }
+            buf[pos] = (byte)v;
+            pos = pos + 1;
+        }
+        if (slen > 0) {
+            Buffer.CopyString(s, 0, buf, pos, slen);
+            pos = pos + slen;
+        }
+        return buf;
+    }
+    private byte[] EncodeResponseHeadersFast(HttpResponse response, int length, out int encLen) {
+        bool hasCustomHeaders = response.headers != null && response.headers.Count > 0;
+        int sc = response.statusCode;
+        if (!hasCustomHeaders && sc >= 200 && sc <= 599) {
+            string ct = response.contentType;
+            int ctLen = ct != null ? ct.Length : 0;
+            string lenStr = Http2ServerConnection.LenToStr(length);
+            int headerBytes = 42 + (ctLen > 0 ? (44 + ctLen) : 0) + (46 + lenStr.Length);
+            if (headerBytes > this.maxHeaderBytes) { throw new IOException("HTTP2 response headers limit"); }
+            byte[] buf = this.hpackScratchBuf;
+            int needMin = 16 + ctLen + lenStr.Length;
+            if (buf == null || buf.Length < needMin) {
+                int cap = needMin < 256 ? 256 : needMin * 2;
+                buf = new byte[cap];
+            }
+            int pos = 0;
+            // RFC 7541 Appendix A: :status 静态表索引 8..14
+            if (sc == 200) { buf[pos] = (byte)136; pos = pos + 1; }
+            else if (sc == 204) { buf[pos] = (byte)137; pos = pos + 1; }
+            else if (sc == 206) { buf[pos] = (byte)138; pos = pos + 1; }
+            else if (sc == 304) { buf[pos] = (byte)139; pos = pos + 1; }
+            else if (sc == 400) { buf[pos] = (byte)140; pos = pos + 1; }
+            else if (sc == 404) { buf[pos] = (byte)141; pos = pos + 1; }
+            else if (sc == 500) { buf[pos] = (byte)142; pos = pos + 1; }
+            else {
+                // Literal Without Indexing, name index 8 (:status), 3-byte ASCII value
+                buf[pos] = (byte)8;
+                buf[pos + 1] = (byte)3;
+                buf[pos + 2] = (byte)(48 + (sc / 100));
+                buf[pos + 3] = (byte)(48 + ((sc / 10) % 10));
+                buf[pos + 4] = (byte)(48 + (sc % 10));
+                pos = pos + 5;
+            }
+            if (ctLen > 0) {
+                // Literal Without Indexing, name index 31 (content-type): 0x0f, 31-15=16
+                buf[pos] = (byte)15;
+                buf[pos + 1] = (byte)16;
+                pos = pos + 2;
+                buf = Http2ServerConnection.WriteHpackStrFast(buf, ref pos, ct);
+            }
+            // Literal Without Indexing, name index 28 (content-length): 0x0f, 28-15=13
+            if (pos + 2 > buf.Length) {
+                byte[] grown = new byte[buf.Length * 2];
+                Buffer.BlockCopy(buf, 0, grown, 0, pos);
+                buf = grown;
+            }
+            buf[pos] = (byte)15;
+            buf[pos + 1] = (byte)13;
+            pos = pos + 2;
+            buf = Http2ServerConnection.WriteHpackStrFast(buf, ref pos, lenStr);
+            this.hpackScratchBuf = buf;
+            encLen = pos;
+            return buf;
+        }
+        List<HpackHeader> headers = this.respHeadersScratch;
+        headers.Clear();
+        if (sc == 200) {
+            headers.Add(this.respStatus200H);
+        } else {
+            this.respStatusOtherH.value = Convert.ToString(sc);
+            headers.Add(this.respStatusOtherH);
+        }
+        if (response.contentType != null && response.contentType.Length > 0) {
+            this.respTypeH.value = response.contentType;
+            headers.Add(this.respTypeH);
+        }
+        this.respLenH.value = Http2ServerConnection.LenToStr(length);
+        headers.Add(this.respLenH);
+        if (hasCustomHeaders) {
+            for (int i = 0; i < response.headers.Count; i = i + 1) {
+                string line = response.headers[i];
+                int colon = line.IndexOf(":");
+                if (colon <= 0) { throw new IOException("Invalid HTTP2 response header"); }
+                string name = line.Substring(0, colon).ToLower();
+                string value = line.Substring(colon + 1).Trim();
+                if (name == "content-length" || name == "content-type") { continue; }
+                headers.Add(new HpackHeader(name, value));
+            }
+            Http2HeaderBlock.Validate(headers, false);
+        } else if (sc < 200 || sc > 599) {
+            Http2HeaderBlock.Validate(headers, false);
+        }
+        int hdrBytes = 0;
+        for (int i = 0; i < headers.Count; i = i + 1) {
+            hdrBytes = hdrBytes + headers[i].name.Length + headers[i].value.Length + 32;
+            if (hdrBytes > this.maxHeaderBytes || headers.Count > 128) { throw new IOException("HTTP2 response headers limit"); }
+        }
+        byte[] encoded = this.outboundHpack.EncodeHeadersInto(headers, false, this.hpackScratchBuf, out encLen);
+        this.hpackScratchBuf = encoded;
+        return encoded;
+    }
+    // 同步路由内联响应快路径：零 Task.Spawn、零 Http2ServerStream 分配、直接合批写入 batchBuf，
+    // 待当前读缓冲排空时由 RunAsync.EndBatchAndFlushAsync 一次写出全部响应帧。
+    private bool TryRespondInlineFast(int streamId, HttpRequest req, HttpResponse response) {
+        int length = response.BodyLength();
+        if (length < 0 || length > this.maxRequestBytes) { throw new IOException("HTTP2 response body limit"); }
+        bool noBody = length == 0 || req.method == "HEAD" || response.statusCode == 204 || response.statusCode == 304;
+        if (!noBody && length > 16384) { return false; }
+        int bodyBytes = noBody ? 0 : length;
+        lock (this.pendingStreams) {
+            if (this.disposed || !this.connected) { return true; }
+            if (this.sendBusy || this.sendWaiters.Count() > 0) { return false; }
+            if (bodyBytes > 0 && (bodyBytes > this.outboundConnWindow || bodyBytes > this.initialStreamWindow)) { return false; }
+            this.sendBusy = true;
+            this.outboundConnWindow = this.outboundConnWindow - bodyBytes;
+        }
+        bool committed = false;
+        try {
+            int encLen = 0;
+            byte[] encoded = this.EncodeResponseHeadersFast(response, length, out encLen);
+            if (encLen > 16384) { return false; }
+            int totalLen = noBody ? (9 + encLen) : (18 + encLen + length);
+            if (this.batchLen + totalLen > this.batchBuf.Length) { return false; }
+            int off = this.batchLen;
+            if (noBody) {
+                this.PutFrame(this.batchBuf, off, Http2FrameType.HEADERS, Http2Flags.END_HEADERS | Http2Flags.END_STREAM, streamId, encoded, 0, encLen);
+            } else {
+                nint bodyPtr = (response.bodyBytes != null && response.bodyBytesLen > 0)
+                    ? (nint)response.bodyBytes
+                    : (nint)response.body;
+                this.PutFrame(this.batchBuf, off, Http2FrameType.HEADERS, Http2Flags.END_HEADERS, streamId, encoded, 0, encLen);
+                this.PutFramePtr(this.batchBuf, off + 9 + encLen, Http2FrameType.DATA, Http2Flags.END_STREAM, streamId, bodyPtr, length);
+            }
+            this.batchLen = off + totalLen;
+            committed = true;
+            return true;
+        } finally {
+            if (!committed && bodyBytes > 0) {
+                lock (this.pendingStreams) {
+                    this.outboundConnWindow = this.outboundConnWindow + bodyBytes;
+                }
+            }
+            this.ReleaseSendGate();
+        }
+    }
+    public static async int ServeTlsAsync(Http2SendFn sendFn, HttpRequestHandler handler, HttpFramer framer, int maxHeaderBytes, int maxRequestBytes, int timeoutMs, bool measureStreams = false, Http1SendViewSyncFn sendSync = null, Http2SyncRequestHandler syncHandler = null) {
         Http2ServerConnection connection = new Http2ServerConnection(framer, handler, sendFn);
         try {
             connection.sendSyncFn = sendSync;
+            connection.syncHandler = syncHandler;
             connection.measureStreams = measureStreams;
             connection.maxHeaderBytes = maxHeaderBytes;
             connection.maxRequestBytes = maxRequestBytes;
@@ -956,3 +1151,4 @@ public class Http2ServerConnection : IDisposable {
 }
 
 public async delegate int Http2SendFn(byte[] data, int len);
+public delegate bool Http2SyncRequestHandler(HttpRequest req, out HttpResponse resp);

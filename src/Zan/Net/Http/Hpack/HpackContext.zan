@@ -205,6 +205,15 @@ public class HpackContext {
 
     // 向动态表插入新条目（O(1) 环形压入表头，对应动态索引 62）。
     public void AddHeader(string name, string value) {
+        if (this.maxTableSize == 0) {
+            if (this.dynCount > 0) {
+                this.ClearDynRing();
+                this.currentTableSize = 0;
+                this.indexedCount = 0;
+                this.dynListDirty = true;
+            }
+            return;
+        }
         string safeName = name != null ? name : "";
         string safeVal = value != null ? value : "";
         int entrySize = safeName.Length + safeVal.Length + 32;
@@ -611,6 +620,15 @@ public class HpackContext {
             if (exactIdx > 0) {
                 // 完全命中：以 Indexed Header Field (1xxxxxxx, prefix 7) 编码
                 outBuf = HpackContext.WriteIntBuf(outBuf, ref pos, 128, 7, exactIdx);
+            } else if (this.maxTableSize == 0) {
+                // 禁用动态表时使用 Without Indexing (0000xxxx, prefix 4)，避免对端无效插入与淘汰。
+                if (nameIdx > 0) {
+                    outBuf = HpackContext.WriteIntBuf(outBuf, ref pos, 0, 4, nameIdx);
+                } else {
+                    outBuf = HpackContext.WriteIntBuf(outBuf, ref pos, 0, 4, 0);
+                    outBuf = HpackContext.WriteStringBuf(outBuf, ref pos, hName, useHuffman);
+                }
+                outBuf = HpackContext.WriteStringBuf(outBuf, ref pos, hVal, useHuffman);
             } else if (nameIdx > 0) {
                 // 名称命中：以 Literal Header Field with Incremental Indexing (01xxxxxx, prefix 6) 编码
                 outBuf = HpackContext.WriteIntBuf(outBuf, ref pos, 64, 6, nameIdx);
