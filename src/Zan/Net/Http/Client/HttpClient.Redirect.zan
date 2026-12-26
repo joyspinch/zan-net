@@ -21,11 +21,11 @@ public partial class HttpClient {
     // 主机名合法性、端口范围），所以这里不放松任何安全边界。
     private static string ResolveLocation(string basePath, string location,
             bool useTls, string host, int port) {
-        if (location == null) { return null; }
+        if (location == null) { return ""; }
         string loc = location;
         int hash = loc.IndexOf("#");
         if (hash >= 0) { loc = loc.Substring(0, hash); }
-        if (loc.Length == 0) { return null; }
+        if (loc.Length == 0) { return ""; }
         if ((loc.Length >= 7 && HttpClient.EqualsRangeAsciiIgnoreCase(loc, 0, 7, "http://"))
             || (loc.Length >= 8 && HttpClient.EqualsRangeAsciiIgnoreCase(loc, 0, 8, "https://"))) {
             return loc;
@@ -109,7 +109,7 @@ public partial class HttpClient {
         } else {
             url = url + requestPath;
         }
-        ExternalTarget t = ExternalTarget.Parse(url);
+        ExternalTarget? t = ExternalTarget.Parse(url);
         if (t == null) { return ""; }
         return t.Canonical();
     }
@@ -172,10 +172,11 @@ public partial class HttpClient {
         int code = response.statusCode;
         if (code != 301 && code != 302 && code != 303
             && code != 307 && code != 308) { return false; }
-        if (this.callPolicy == null || this.callPolicy.MaxRedirects() <= 0) {
+        ExternalCallPolicy? cp = this.callPolicy;
+        if (cp == null || cp.MaxRedirects() <= 0) {
             return false;
         }
-        return hops < this.callPolicy.MaxRedirects();
+        return hops < cp.MaxRedirects();
     }
 
     // 3xx 响应里的 307/308 重放守卫与 301/302/303 动作改写。
@@ -272,7 +273,7 @@ public partial class HttpClient {
                 // 相对引用按当前请求 URL 解析（与文本通道同一套规则）。
                 string resolved = HttpClient.ResolveLocation(currentPath, location,
                     current.useTls, current.host, current.port);
-                ExternalTarget target = ExternalTarget.Parse(resolved);
+                ExternalTarget? target = ExternalTarget.Parse(resolved);
                 if (target == null || visited.Contains(target.Canonical())) {
                     current.ClosePoolConnections();
                     throw new HttpRequestException(

@@ -13,7 +13,7 @@ public class TcpClient : IDisposable {
     private bool connected;
     private bool nonBlocking;
     private int recvBufSize;
-    private string recvBuf;
+    private string? recvBuf;
 
     public TcpClient() {
         this.sock = -1;
@@ -35,20 +35,20 @@ public class TcpClient : IDisposable {
         return client;
     }
 
-    public static async TcpClient ConnectAsync(string host, int port) {
+    public static async TcpClient? ConnectAsync(string host, int port) {
         return await TcpClient.ConnectAsync(host, port, NetConstants.TimeoutLongConnectMs, true);
     }
 
-    public static async TcpClient ConnectAsync(string host, int port, int timeoutMs) {
+    public static async TcpClient? ConnectAsync(string host, int port, int timeoutMs) {
         return await TcpClient.ConnectAsync(host, port, timeoutMs, true);
     }
 
-    public static async TcpClient ConnectAsync(string host, int port, int timeoutMs, bool allowLoopback) {
+    public static async TcpClient? ConnectAsync(string host, int port, int timeoutMs, bool allowLoopback) {
         return await TcpClient.ConnectAsync(host, port, timeoutMs, allowLoopback, true);
     }
 
     // 解析并按候选 sockaddr 逐个审核与建连；timeoutMs <= 0 表示不设截止时间。
-    public static async TcpClient ConnectAsync(string host, int port, int timeoutMs,
+    public static async TcpClient? ConnectAsync(string host, int port, int timeoutMs,
                                         bool allowLoopback, bool allowPrivate) {
         return await TcpClient.ConnectAsync(host, port, timeoutMs, allowLoopback, allowPrivate, false);
     }
@@ -60,7 +60,7 @@ public class TcpClient : IDisposable {
 
     // 由 HTTPS 调用方传入映射策略。只对域名解析的 IPv4 映射生效，
     // 既不改写 DNS 缓存，也不扩大普通请求、私网或回环地址的许可范围。
-    public static async TcpClient ConnectAsync(string host, int port, int timeoutMs,
+    public static async TcpClient? ConnectAsync(string host, int port, int timeoutMs,
                                         bool allowLoopback, bool allowPrivate, bool allowFakeIp) {
         Socket.Initialize();
         TcpClient.MarkConnectTimeout(false);
@@ -156,7 +156,7 @@ public class TcpClient : IDisposable {
         if (TcpClient.tlConnectResolveFailed != null) { TcpClient.tlConnectResolveFailed.Value = failed; }
     }
 
-    public static TcpClient Connect(string host, int port) {
+    public static TcpClient? Connect(string host, int port) {
         Socket.Initialize();
         nint s = Socket.CreateTcp();
         if (s < 0) {
@@ -329,11 +329,16 @@ public class TcpClient : IDisposable {
     // 复用本连接 64KB ARC 缓冲区；返回值仅在下一次接收前有效。
     public async string RecvReuseAsync() {
         this.EnsureNonBlocking();
-        if (this.recvBuf == null) {
-            this.recvBuf = TcpClient.RentRecvBuffer(this.recvBufSize);
+        string? existing = this.recvBuf;
+        string buf;
+        if (existing == null) {
+            buf = TcpClient.RentRecvBuffer(this.recvBufSize);
+            this.recvBuf = buf;
+        } else {
+            buf = existing;
         }
-        int _n = await Socket.RecvIntoAsync(this.sock, this.recvBuf, this.recvBufSize);
-        return this.recvBuf;
+        int _n = await Socket.RecvIntoAsync(this.sock, buf, this.recvBufSize);
+        return buf;
     }
 
     private static List<string> recvPool = new List<string>();
@@ -381,8 +386,9 @@ public class TcpClient : IDisposable {
             this.connected = false;
             this.sock = -1;
         }
-        if (this.recvBuf != null) {
-            TcpClient.ReturnRecvBuffer(this.recvBuf, this.recvBufSize);
+        string? buf = this.recvBuf;
+        if (buf != null) {
+            TcpClient.ReturnRecvBuffer(buf, this.recvBufSize);
             this.recvBuf = null;
         }
     }

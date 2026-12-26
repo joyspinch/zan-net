@@ -8,18 +8,18 @@ public class TlsContext {
     public bool verify;
     public bool disableTls13;
     public bool requireClientCert;
-    public string certFile;
-    public string keyFile;
+    public string? certFile;
+    public string? keyFile;
     public string trust;
-    public List<string> pins;
+    public List<string>? pins;
     public bool pinRequired;
-    public CertPolicyFn certPolicy;
-    public List<X509Certificate> trustedCerts;
-    public List<X509Certificate> clientTrustedCerts;
-    public List<X509Certificate> cachedChain;
-    public X509Certificate cachedCert;
-    public RsaKey cachedKey;
-    public EcKey cachedEcKey;
+    public CertPolicyFn? certPolicy;
+    public List<X509Certificate>? trustedCerts;
+    public List<X509Certificate>? clientTrustedCerts;
+    public List<X509Certificate>? cachedChain;
+    public X509Certificate? cachedCert;
+    public RsaKey? cachedKey;
+    public EcKey? cachedEcKey;
     public List<string> alpnProtocols;
     public static int MAX_TRUST_BUNDLE_BYTES = 4194304;
     public static int MAX_TRUST_CERT_BYTES = 32768;
@@ -29,8 +29,8 @@ public class TlsContext {
     public static string PEM_END = "-----END CERTIFICATE-----";
 
     private static object rootsLock = new object();
-    private static byte[] cachedPem;
-    private static List<X509Certificate> cachedRoots;
+    private static byte[]? cachedPem = null;
+    private static List<X509Certificate>? cachedRoots = null;
     private static int cachedCertLimit;
     private static int cachedCountLimit;
 
@@ -56,15 +56,15 @@ public class TlsContext {
     }
 
     // 完整解析证书包后再替换信任列表，防止不完整输入破坏信任链。
-    public static List<X509Certificate> ParseTrustBundle(string pem, bool strict) {
+    public static List<X509Certificate>? ParseTrustBundle(string pem, bool strict) {
         return TlsContext.ParseTrustBundleWithRole(pem, strict, false);
     }
 
-    public static List<X509Certificate> ParseClientTrustBundle(string pem, bool strict) {
+    public static List<X509Certificate>? ParseClientTrustBundle(string pem, bool strict) {
         return TlsContext.ParseTrustBundleWithRole(pem, strict, true);
     }
 
-    private static List<X509Certificate> ParseTrustBundleWithRole(string pem, bool strict, bool allowClientAuthCa) {
+    private static List<X509Certificate>? ParseTrustBundleWithRole(string pem, bool strict, bool allowClientAuthCa) {
         if (pem == null || pem.Length == 0 || pem.Length > MAX_TRUST_BUNDLE_BYTES) { return null; }
         List<X509Certificate> certs = new List<X509Certificate>();
         int pos = 0;
@@ -82,10 +82,9 @@ public class TlsContext {
                 || (nested >= 0 && nested < end)) { return null; }
             int next = end + PEM_END.Length;
             // 精确匹配证书 PEM 标头，忽略无关的密钥或公钥块。
-            X509Certificate cert = X509Certificate.FromPem(pem.Substring(begin, next - begin));
-            bool caAllowed = cert != null
-                && (cert.CanSignCertificates() || (allowClientAuthCa && cert.CanSignClientCertificates()));
-            if (caAllowed) { certs.Add(cert); }
+            X509Certificate? cert = X509Certificate.FromPem(pem.Substring(begin, next - begin));
+            if (cert != null
+                && (cert.CanSignCertificates() || (allowClientAuthCa && cert.CanSignClientCertificates()))) { certs.Add(cert); }
             else if (strict) { return null; }
             pos = next;
         }
@@ -94,12 +93,13 @@ public class TlsContext {
 
     // 单份有界缓存。按实际内容比较，同尺寸、同时间戳轮换也立即生效。
     // 锁只保护快照发布，读文件、解析和深拷贝均在锁外完成。
-    private static List<X509Certificate> CandidateRoots(byte[] raw) {
-        List<X509Certificate> snapshot = null;
+    private static List<X509Certificate>? CandidateRoots(byte[] raw) {
+        List<X509Certificate>? snapshot = null;
         lock (rootsLock) {
-            if (cachedPem != null && cachedPem.Length == raw.Length
+            byte[]? cp = cachedPem;
+            if (cp != null && cp.Length == raw.Length
                     && cachedCertLimit == MAX_TRUST_CERT_BYTES && cachedCountLimit == MAX_TRUST_CERTS
-                    && Buffer.Compare(raw, 0, cachedPem, 0, raw.Length) == 0) {
+                    && Buffer.Compare(raw, 0, cp, 0, raw.Length) == 0) {
                 snapshot = cachedRoots;
             }
         }
@@ -118,16 +118,16 @@ public class TlsContext {
         return roots;
     }
 
-    public static List<X509Certificate> ReadTrustBundle(string path, bool strict) {
+    public static List<X509Certificate>? ReadTrustBundle(string path, bool strict) {
         return TlsContext.ReadTrustBundleWithRole(path, strict, false);
     }
 
-    private static List<X509Certificate> ReadTrustBundleWithRole(string path, bool strict, bool allowClientAuthCa) {
+    private static List<X509Certificate>? ReadTrustBundleWithRole(string path, bool strict, bool allowClientAuthCa) {
         if (path == null || !File.Exists(path)) { return null; }
         try {
             int size = File.GetSize(path);
             if (size < 1 || size > MAX_TRUST_BUNDLE_BYTES) { return null; }
-            byte[] raw = File.ReadBytes(path, 0, size + 1);
+            byte[]? raw = File.ReadBytes(path, 0, size + 1);
             if (raw == null || raw.Length != size) { return null; }
             if (!strict && !allowClientAuthCa) { return TlsContext.CandidateRoots(raw); }
             return TlsContext.ParseTrustBundleWithRole(raw.ToStr(0, raw.Length), strict, allowClientAuthCa);
@@ -138,7 +138,7 @@ public class TlsContext {
 
     // 解析服务端证书 PEM 链束：全部证书按出现顺序保留（叶子在
     // 前），数量与 DER 总长受限；任何一张无法解析即整体拒绝。
-    public static List<X509Certificate> ParseCertChain(string pem) {
+    public static List<X509Certificate>? ParseCertChain(string pem) {
         if (pem == null || pem.Length == 0 || pem.Length > MAX_TRUST_BUNDLE_BYTES) { return null; }
         List<X509Certificate> chain = new List<X509Certificate>();
         int pos = 0;
@@ -151,7 +151,7 @@ public class TlsContext {
             if (end < 0 || end - body > MAX_TRUST_CERT_BYTES
                 || chain.Count >= MAX_TRUST_CERTS) { return null; }
             int next = end + PEM_END.Length;
-            X509Certificate cert = X509Certificate.FromPem(pem.Substring(begin, next - begin));
+            X509Certificate? cert = X509Certificate.FromPem(pem.Substring(begin, next - begin));
             if (cert == null || cert.RawDer() == null) { return null; }
             totalDer = totalDer + cert.RawDerLen();
             if (totalDer > MAX_CHAIN_DER_BYTES) { return null; }
@@ -161,12 +161,12 @@ public class TlsContext {
         return chain.Count > 0 ? chain : null;
     }
 
-    public static List<X509Certificate> ReadCertChainFile(string path) {
+    public static List<X509Certificate>? ReadCertChainFile(string path) {
         if (path == null || !File.Exists(path)) { return null; }
         try {
             int size = File.GetSize(path);
             if (size < 1 || size > MAX_TRUST_BUNDLE_BYTES) { return null; }
-            byte[] raw = File.ReadBytes(path, 0, size + 1);
+            byte[]? raw = File.ReadBytes(path, 0, size + 1);
             if (raw == null || raw.Length != size) { return null; }
             return TlsContext.ParseCertChain(raw.ToStr(0, raw.Length));
         } catch (Exception e) {
@@ -177,29 +177,37 @@ public class TlsContext {
     // 按顺序尝试每个候选 bundle 路径：存在但损坏/不可解析的
     // 候选只被跳过，不阻断后续候选；全部候选都不可用才返回 null
     // （调用方随之 fail-closed）。
-    public static List<X509Certificate> TrustFromCandidates(string[] paths) {
+    public static List<X509Certificate>? TrustFromCandidates(string[] paths) {
         if (paths == null) { return null; }
         for (int i = 0; i < paths.Length; i = i + 1) {
             if (!File.Exists(paths[i])) { continue; }
-            List<X509Certificate> roots = TlsContext.ReadTrustBundle(paths[i], false);
+            List<X509Certificate>? roots = TlsContext.ReadTrustBundle(paths[i], false);
             if (roots != null && roots.Count > 0) { return roots; }
         }
         return null;
     }
 
     public bool AddTrustedCert(string pemFile) {
-        List<X509Certificate> certs = TlsContext.ReadTrustBundle(pemFile, true);
+        List<X509Certificate>? certs = TlsContext.ReadTrustBundle(pemFile, true);
         if (certs == null) { return false; }
-        if (this.trustedCerts == null) { this.trustedCerts = new List<X509Certificate>(); }
-        for (int i = 0; i < certs.Count; i = i + 1) { this.trustedCerts.Add(certs[i]); }
+        List<X509Certificate>? tc = this.trustedCerts;
+        if (tc == null) {
+            tc = new List<X509Certificate>();
+            this.trustedCerts = tc;
+        }
+        for (int i = 0; i < certs.Count; i = i + 1) { tc.Add(certs[i]); }
         return true;
     }
 
     public bool AddClientTrustedCert(string pemFile) {
-        List<X509Certificate> certs = TlsContext.ReadTrustBundleWithRole(pemFile, true, true);
+        List<X509Certificate>? certs = TlsContext.ReadTrustBundleWithRole(pemFile, true, true);
         if (certs == null) { return false; }
-        if (this.clientTrustedCerts == null) { this.clientTrustedCerts = new List<X509Certificate>(); }
-        for (int i = 0; i < certs.Count; i = i + 1) { this.clientTrustedCerts.Add(certs[i]); }
+        List<X509Certificate>? ctc = this.clientTrustedCerts;
+        if (ctc == null) {
+            ctc = new List<X509Certificate>();
+            this.clientTrustedCerts = ctc;
+        }
+        for (int i = 0; i < certs.Count; i = i + 1) { ctc.Add(certs[i]); }
         return true;
     }
 
@@ -213,7 +221,7 @@ public class TlsContext {
         this.requireClientCert = true;
     }
 
-    public static List<X509Certificate> SystemTrustRoots() {
+    public static List<X509Certificate>? SystemTrustRoots() {
         #if LINUX
         // Linux 系统读取系统内置 CA 证书包，避免直接遍历 /etc/ssl/certs 造成悬空链接。
         string[] paths = new string[] {
@@ -237,15 +245,19 @@ public class TlsContext {
         return null;
     }
 
-    public void SetCertPolicy(CertPolicyFn fn) {
+    public void SetCertPolicy(CertPolicyFn? fn) {
         this.certPolicy = fn;
     }
 
     public bool PolicyActive() { return this.certPolicy != null; }
 
     public void AddPin(string spkiSha256Base64) {
-        if (this.pins == null) { this.pins = new List<string>(); }
-        this.pins.Add(spkiSha256Base64);
+        List<string>? p = this.pins;
+        if (p == null) {
+            p = new List<string>();
+            this.pins = p;
+        }
+        p.Add(spkiSha256Base64);
     }
 
     public void RequirePinning(bool on) {
@@ -253,13 +265,15 @@ public class TlsContext {
     }
 
     public bool PinningActive() {
-        return this.pinRequired && this.pins != null && this.pins.Count > 0;
+        List<string>? p = this.pins;
+        return this.pinRequired && p != null && p.Count > 0;
     }
 
     public bool PinMatches(string got) {
-        if (this.pins == null) { return false; }
-        for (int i = 0; i < this.pins.Count; i = i + 1) {
-            if (this.pins[i] == got) { return true; }
+        List<string>? p = this.pins;
+        if (p == null) { return false; }
+        for (int i = 0; i < p.Count; i = i + 1) {
+            if (p[i] == got) { return true; }
         }
         return false;
     }
@@ -267,14 +281,14 @@ public class TlsContext {
     // 创建服务器端 TLS 上下文。证书文件可以是 PEM 链束
     // （叶子在前，其后为中间证书）；单证书文件行为不变。链束任何一环
     // 无法解析即整体拒绝，不得静默降级为只发叶子。
-    public static TlsContext CreateServer(string certFile, string keyFile) {
+    public static TlsContext? CreateServer(string certFile, string keyFile) {
         if (certFile == null || certFile.Length == 0 || !File.Exists(certFile)) {
             return null;
         }
         if (keyFile == null || keyFile.Length == 0 || !File.Exists(keyFile)) {
             return null;
         }
-        List<X509Certificate> chain = TlsContext.ReadCertChainFile(certFile);
+        List<X509Certificate>? chain = TlsContext.ReadCertChainFile(certFile);
         if (chain == null || chain.Count == 0 || chain[0] == null) {
             return null;
         }
@@ -283,8 +297,8 @@ public class TlsContext {
             return null;
         }
         string privKeyPem = File.ReadAllText(keyFile);
-        RsaKey rsa = RsaKey.FromPrivatePem(privKeyPem);
-        EcKey ec = rsa == null ? EcKey.FromPrivatePem(privKeyPem) : null;
+        RsaKey? rsa = RsaKey.FromPrivatePem(privKeyPem);
+        EcKey? ec = rsa == null ? EcKey.FromPrivatePem(privKeyPem) : null;
         if (rsa == null && ec == null) {
             return null;
         }
@@ -307,14 +321,14 @@ public class TlsContext {
     }
 
     // 校验并加载客户端 PEM 证书链与私钥；任一条件不满足则抛出 ArgumentException（闭锁）。
-    public static void LoadClientCredentials(TlsContext target, string certFile, string keyFile) {
+    public static void LoadClientCredentials(TlsContext? target, string certFile, string keyFile) {
         if (certFile == null || certFile.Length == 0 || !File.Exists(certFile)) {
             throw new ArgumentException("TLS client certificate file not found: " + (certFile == null ? "" : certFile));
         }
         if (keyFile == null || keyFile.Length == 0 || !File.Exists(keyFile)) {
             throw new ArgumentException("TLS client private key file not found: " + (keyFile == null ? "" : keyFile));
         }
-        List<X509Certificate> chain = TlsContext.ReadCertChainFile(certFile);
+        List<X509Certificate>? chain = TlsContext.ReadCertChainFile(certFile);
         if (chain == null || chain.Count == 0) {
             throw new ArgumentException("TLS client certificate PEM is invalid or empty");
         }
@@ -327,8 +341,8 @@ public class TlsContext {
             throw new ArgumentException("TLS client private key file size is invalid");
         }
         string privKeyPem = File.ReadAllText(keyFile);
-        RsaKey rsa = RsaKey.FromPrivatePem(privKeyPem);
-        EcKey ec = rsa == null ? EcKey.FromPrivatePem(privKeyPem) : null;
+        RsaKey? rsa = RsaKey.FromPrivatePem(privKeyPem);
+        EcKey? ec = rsa == null ? EcKey.FromPrivatePem(privKeyPem) : null;
         if (!leaf.PublicKeyMatches(rsa, ec)) {
             throw new ArgumentException("TLS client private key is invalid or does not match certificate");
         }

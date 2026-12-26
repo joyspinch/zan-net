@@ -13,7 +13,7 @@ public class OcspResponse {
     public int revocationReason;  // 吊销原因 (CRLReason)
     public long thisUpdate;       // 本次更新时间戳
     public long nextUpdate;       // 下次更新时间戳
-    public byte[] rawBytes;
+    public byte[]? rawBytes;
 
     public OcspResponse() {
         this.responseStatus = -1;
@@ -81,13 +81,14 @@ public class OcspResponse {
     }
 
     // 解析 DER 编码的 OCSPResponse 字节流。
-    public static OcspResponse Parse(byte[] der, int offset, int length) {
+    public static OcspResponse? Parse(byte[] der, int offset, int length) {
         if (der == null || offset < 0 || length <= 0 || offset + length > der.Length) {
             return null;
         }
         OcspResponse resp = new OcspResponse();
-        resp.rawBytes = new byte[length];
-        Buffer.BlockCopy(der, offset, resp.rawBytes, 0, length);
+        byte[] raw = new byte[length];
+        Buffer.BlockCopy(der, offset, raw, 0, length);
+        resp.rawBytes = raw;
 
         List<int> p = new List<int>();
         p.Add(offset);
@@ -235,7 +236,7 @@ public class OcspResponse {
     }
 
     // 辅助工具：生成指定 tag 与载荷的 DER TLV 块
-    public static byte[] MakeTlv(int tag, byte[] val) {
+    public static byte[] MakeTlv(int tag, byte[]? val) {
         int len = val != null ? val.Length : 0;
         List<int> buf = new List<int>();
         buf.Add(tag);
@@ -285,7 +286,7 @@ public class OcspResponse {
         }
 
         // 1. certStatus 载荷
-        byte[] csDer = null;
+        byte[] csDer;
         if (certStatus == OcspCertStatus.Good) {
             csDer = MakeTlv(128, new byte[0]); // [0] IMPLICIT NULL
         } else if (certStatus == OcspCertStatus.Revoked) {

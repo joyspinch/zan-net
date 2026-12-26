@@ -151,7 +151,7 @@ public partial class HttpClient {
     // 将内容下载到文件。
     public static async void DownloadFileAsync(string host, int port, string path, string localPath) {
         string body = await HttpClient.GetAsync(host, port, path);
-        FileStream fs = HttpClient.TryOpenFile(localPath, "wb");
+        FileStream? fs = HttpClient.TryOpenFile(localPath, "wb");
         if (fs != null) {
             try {
                 // 使用 WriteFrom 写入原始字节：含 NUL 字节的响应体不能被截断。
@@ -314,14 +314,15 @@ public partial class HttpClient {
             sink.Finish("err: external target is not allowed");
             return 0;
         }
-        if (this.callPolicy != null
-            && body.Length > this.callPolicy.MaxRequestBytes()) {
+        ExternalCallPolicy? cp = this.callPolicy;
+        if (cp != null
+            && body.Length > cp.MaxRequestBytes()) {
             sink.Finish("err: request body exceeds " + Convert.ToString(
-                this.callPolicy.MaxRequestBytes()) + " bytes");
+                cp.MaxRequestBytes()) + " bytes");
             return 0;
         }
         string requestData = BuildRequest("POST", path, body, true);
-        PooledHttpConnection channel = null;
+        PooledHttpConnection? channel = null;
         try {
             channel = await this.OpenChannel(false);
         } catch (HttpRequestException e) {
@@ -333,9 +334,9 @@ public partial class HttpClient {
             return 0;
         }
         TcpClient conn = channel.conn;
-        TlsStream stream = channel.tls;
+        TlsStream? stream = channel.tls;
 
-        HttpDeadlineToken watch = HttpDeadline.Arm(conn.Sock(), this.WriteBudget(), this.TotalBudget());
+        HttpDeadlineToken? watch = HttpDeadline.Arm(conn.Sock(), this.WriteBudget(), this.TotalBudget());
         int sent = await this.WriteTextRequest(channel, requestData);
         if (sent != requestData.Length) {
             HttpDeadline.Disarm(watch);
@@ -345,7 +346,7 @@ public partial class HttpClient {
         }
         HttpDeadline.Touch(watch, this.ReadBudget());
 
-        string[] headParts = await this.ReadStreamingHeadAsync(channel, watch);
+        string[]? headParts = await this.ReadStreamingHeadAsync(channel, watch);
 
         // 未找到头部终止符：对端提前关闭、超时，或发送了
         // 过大的头部。干净地失败，而不是把垃圾数据当正文解析。
@@ -377,8 +378,8 @@ public partial class HttpClient {
         // 跨源跳转携带 Authorization 是更大的错误。
         bool failed = status < 200 || status >= 300;
         int streamLimit = 0;
-        if (!failed && this.callPolicy != null) {
-            streamLimit = this.callPolicy.MaxStreamBytes();
+        if (!failed && cp != null) {
+            streamLimit = cp.MaxStreamBytes();
         }
         if (!failed && streamLimit <= 0) {
             // 策略未设上限时也不能放任内存 sink 无界增长：一个不结束
@@ -498,7 +499,7 @@ public partial class HttpClient {
                     // 已到达终止 chunk
                 } else {
                     string c;
-                    if (this.useTls) { c = await stream.RecvAsync(65536); }
+                    if (this.useTls && stream != null) { c = await stream.RecvAsync(65536); }
                     else { c = await conn.RecvAsync(65536); }
                     if (c.Length == 0) { finished = true; }
                     else {
@@ -508,8 +509,8 @@ public partial class HttpClient {
                         // 1MiB 默认上限封死这条路径；合法 SSE 流的单个
                         // 事件远小于此。
                         int pendingLimit = streamLimit;
-                        if (failed && this.callPolicy != null) {
-                            pendingLimit = this.callPolicy.MaxErrorBytes();
+                        if (failed && cp != null) {
+                            pendingLimit = cp.MaxErrorBytes();
                         }
                         if (pendingLimit <= 0) { pendingLimit = 1048576; }
                         if (pending.Length > pendingLimit - c.Length) {

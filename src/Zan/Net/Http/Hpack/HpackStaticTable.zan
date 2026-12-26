@@ -6,8 +6,8 @@ namespace Zan.Net.Http.Hpack;
 
 // RFC 7541 附录 A: HPACK 静态表（61 个预定义头部字段，索引 1..61）。
 public class HpackStaticTable {
-    private static List<HpackHeader> entries;
-    private static Dictionary<string, int> firstByName;
+    private static List<HpackHeader>? entries = null;
+    private static Dictionary<string, int>? firstByName = null;
     private static int initState = 0;
 
     private static void EnsureInit() {
@@ -98,23 +98,31 @@ public class HpackStaticTable {
     }
 
     // 根据 1..61 索引获取条目，无效索引返回 null。
-    public static HpackHeader Get(int index) {
+    public static HpackHeader? Get(int index) {
         EnsureInit();
         if (index < 1 || index > 61) { return null; }
-        return entries[index];
+        List<HpackHeader>? list = entries;
+        if (list == null) { return null; }
+        return list[index];
     }
 
     // O(1) 名称定位的零分配静态表查询（outNameIdx 输出首个名称匹配索引，0 表示未命中）。
     public static int FindFast(string name, string value, out int outNameIdx) {
         EnsureInit();
+        Dictionary<string, int>? map = firstByName;
+        List<HpackHeader>? list = entries;
+        if (map == null || list == null) {
+            outNameIdx = 0;
+            return 0;
+        }
         int first = 0;
-        if (!firstByName.TryGetValue(name, out first)) {
+        if (!map.TryGetValue(name, out first)) {
             outNameIdx = 0;
             return 0;
         }
         // RFC 7541 静态表中同名条目（:method/:path/:scheme/:status）均为连续区间
         for (int i = first; i <= 61; i = i + 1) {
-            HpackHeader e = entries[i];
+            HpackHeader e = list[i];
             if (e.name != name) { break; }
             if (e.value == value) {
                 outNameIdx = first;
@@ -141,12 +149,14 @@ public class HpackStaticTable {
 
     // 拆卸静态表缓存，防止常驻静态根阻断进程退出泄漏探测。
     public static void Teardown() {
-        if (firstByName != null) {
-            firstByName.Clear();
+        Dictionary<string, int>? map = firstByName;
+        if (map != null) {
+            map.Clear();
             firstByName = null;
         }
-        if (entries != null) {
-            entries.Clear();
+        List<HpackHeader>? list = entries;
+        if (list != null) {
+            list.Clear();
             entries = null;
         }
         Atomic.Store(ref initState, 0, MemoryOrder.Release);

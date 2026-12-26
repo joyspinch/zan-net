@@ -63,13 +63,13 @@ public class HttpConnectionPool : IDisposable {
         return ms > long.MaxValue / 1000L ? long.MaxValue : ms * 1000L;
     }
 
-    private static void DisposeList(List<PooledHttpConnection> list) {
+    private static void DisposeList(List<PooledHttpConnection>? list) {
         if (list == null) { return; }
         for (int i = 0; i < list.Count; i++) { list[i].Dispose(); }
     }
 
     public void SetLimits(int maxConnections, int maxIdleConnections, long idleTimeoutMs, long maxLifetimeMs) {
-        List<PooledHttpConnection> excess = null;
+        List<PooledHttpConnection>? excess = null;
         bool wake = false;
         lock (this.sync) {
             if (this.disposed) { return; }
@@ -84,29 +84,30 @@ public class HttpConnectionPool : IDisposable {
             int keep = Math.Max(0, Math.Min(this.maxIdleConnections, this.maxConnections - this.activeCount));
             int drop = this.idleList.Count - keep;
             if (drop > 0) {
-                excess = new List<PooledHttpConnection>(drop);
-                for (int i = 0; i < drop; i++) { excess.Add(this.idleList[i]); }
+                List<PooledHttpConnection> ex = new List<PooledHttpConnection>(drop);
+                for (int i = 0; i < drop; i++) { ex.Add(this.idleList[i]); }
                 this.idleList.RemoveRange(0, drop);
+                excess = ex;
             }
         }
         if (wake) { this.gate.SignalAll(); }
         HttpConnectionPool.DisposeList(excess);
     }
 
-    public PooledHttpConnection TryRentOrPermitSync(out bool hasPermit, bool skipProbe = false) {
+    public PooledHttpConnection? TryRentOrPermitSync(out bool hasPermit, bool skipProbe = false) {
         return this.TryRent(true, skipProbe, out hasPermit);
     }
 
-    public PooledHttpConnection TryRentIdle() {
+    public PooledHttpConnection? TryRentIdle() {
         bool unused;
         return this.TryRent(false, false, out unused);
     }
 
-    private PooledHttpConnection TryRent(bool allowCreate, bool skipProbe, out bool hasPermit) {
+    private PooledHttpConnection? TryRent(bool allowCreate, bool skipProbe, out bool hasPermit) {
         hasPermit = false;
         while (true) {
-            List<PooledHttpConnection> expired = null;
-            PooledHttpConnection candidate = null;
+            List<PooledHttpConnection>? expired = null;
+            PooledHttpConnection? candidate = null;
             bool wake = false;
             lock (this.sync) {
                 if (this.disposed || this.activeCount >= this.maxConnections) { return null; }
@@ -155,12 +156,12 @@ public class HttpConnectionPool : IDisposable {
     }
 
     // 返回连接或创建许可（null）。调用方仅在等待超时且允许溢出时降级到单次请求。
-    public async PooledHttpConnection RentOrPermitAsync(int timeoutMs) {
+    public async PooledHttpConnection? RentOrPermitAsync(int timeoutMs) {
         long budget = timeoutMs > 0 ? (long)timeoutMs : (long)NetConstants.TimeoutConnectMs;
         long startMs = Stopwatch.GetMilliseconds();
         while (true) {
             bool hasPermit;
-            PooledHttpConnection conn = this.TryRentOrPermitSync(out hasPermit);
+            PooledHttpConnection? conn = this.TryRentOrPermitSync(out hasPermit);
             if (conn != null || hasPermit) { return conn; }
             long remain = budget - (Stopwatch.GetMilliseconds() - startMs);
             bool wait = false;
@@ -196,7 +197,7 @@ public class HttpConnectionPool : IDisposable {
         }
     }
 
-    public void Return(PooledHttpConnection conn, bool reusable) {
+    public void Return(PooledHttpConnection? conn, bool reusable) {
         if (conn == null) { return; }
         bool keep = false;
         bool wake = false;
@@ -252,7 +253,7 @@ public class HttpConnectionPool : IDisposable {
     public long TotalWaitTimeouts() { lock (this.sync) { return this.statWaitTimeouts; } }
 
     public int SweepExpired() {
-        List<PooledHttpConnection> expired = null;
+        List<PooledHttpConnection>? expired = null;
         lock (this.sync) {
             if (this.disposed || this.idleList.Count == 0) { return 0; }
             long nowUs = Socket.NativeMonotonicUs();

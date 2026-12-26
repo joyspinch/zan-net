@@ -5,25 +5,25 @@ using System.Threading;
 namespace Zan.Net.Http.Client;
 
 public class SseSink {
-    private string path;
-    private string donePath;
-    private FileStream fp;
+    private string path = "";
+    private string donePath = "";
+    private FileStream? fp = null;
     // 分段保存 chunk 避免长流每拍 buf+=piece 造成 O(n²) 拷贝，也便于 Since 增量读取。
-    private List<string> parts;
+    private List<string> parts = new List<string>();
     private int cut;
-    private string attempt;
-    private string done;
+    private string attempt = "";
+    private string done = "";
     private int total;
     private bool aborted;
     private bool overflowed;
     private int maxBytes;
     private int responseStatus;
-    private string responseHeaders;
-    private string responseErrorBody;
-    private Gate ready;
+    private string responseHeaders = "";
+    private string responseErrorBody = "";
+    private Gate? ready = null;
     private nint lockHandle;
 
-    private static FileStream TryOpenFile(string p, string mode) {
+    private static FileStream? TryOpenFile(string p, string mode) {
         try {
             return FileStream.Open(p, mode);
         } catch (Exception _e) {
@@ -56,9 +56,9 @@ public class SseSink {
     public static SseSink ToMemory() { return SseSink.Create("", ""); }
 
     public void Begin() {
-        FileStream newFp = null;
+        FileStream? newFp = null;
         if (this.path != "") {
-            FileStream t = SseSink.TryOpenFile(this.path, "wb");
+            FileStream? t = SseSink.TryOpenFile(this.path, "wb");
             if (t != null) { t.Close(); }
             newFp = SseSink.TryOpenFile(this.path, "ab");
         }
@@ -69,7 +69,8 @@ public class SseSink {
         }
         Mutex.Lock(lk);
         try {
-            if (this.fp != null) { this.fp.Close(); this.fp = null; }
+            FileStream? oldFp = this.fp;
+            if (oldFp != null) { oldFp.Close(); this.fp = null; }
             this.fp = newFp;
             this.parts = new List<string>();
             this.cut = 0;
@@ -117,8 +118,9 @@ public class SseSink {
                 overflow = true;
                 limit = maxCap;
             } else if (!stopped && this.path != "") {
-                if (this.fp != null) {
-                    this.fp.WriteFrom((nint)piece, piece.Length);
+                FileStream? curFp = this.fp;
+                if (curFp != null) {
+                    curFp.WriteFrom((nint)piece, piece.Length);
                     this.total = this.total + piece.Length;
                 }
                 return true;
@@ -134,7 +136,8 @@ public class SseSink {
             this.Finish("err: stream exceeds " + Convert.ToString(limit) + " bytes");
             return false;
         }
-        if (signal && this.ready != null) { this.ready.Signal(); }
+        Gate? rg = this.ready;
+        if (signal && rg != null) { rg.Signal(); }
         return !stopped;
     }
 
@@ -244,7 +247,8 @@ public class SseSink {
             if (this.attempt.Length > 0) {
                 already = true;
             } else {
-                if (this.fp != null) { this.fp.Close(); this.fp = null; }
+                FileStream? curFp = this.fp;
+                if (curFp != null) { curFp.Close(); this.fp = null; }
                 this.attempt = marker;
                 if (this.path != "") { this.done = marker; }
             }
@@ -253,7 +257,7 @@ public class SseSink {
         }
         if (already) { return; }
         if (this.donePath != "") {
-            FileStream dp = SseSink.TryOpenFile(this.donePath, "ab");
+            FileStream? dp = SseSink.TryOpenFile(this.donePath, "ab");
             if (dp != null) {
                 try {
                     if (marker != null && marker.Length > 0) {
@@ -264,7 +268,7 @@ public class SseSink {
                 }
             }
         }
-        Gate gate = this.ready;
+        Gate? gate = this.ready;
         if (gate != null) { gate.Signal(); }
     }
 
@@ -341,7 +345,7 @@ public class SseSink {
             bool has = false;
             bool fin = false;
             string s = "";
-            Gate gate = null;
+            Gate? gate = null;
             Mutex.Lock(lk);
             try {
                 has = this.parts.Count > 0;
@@ -407,7 +411,7 @@ public class SseSink {
 
     // 不提前 Close ready 门：TakeCo(timeoutMs) 遗留的看门狗协程到期仍会 signal，交由 ARC 随 sink 回收。
     public void Dispose() {
-        Gate gate = this.ready;
+        Gate? gate = this.ready;
         this.ready = null;
         nint lk = this.lockHandle;
         if (lk != 0) {
@@ -415,14 +419,18 @@ public class SseSink {
             Mutex.Lock(lk);
             try {
                 this.aborted = true;
-                if (this.fp != null) { this.fp.Close(); this.fp = null; }
+                FileStream? curFp = this.fp;
+                if (curFp != null) { curFp.Close(); this.fp = null; }
             } finally {
                 Mutex.Unlock(lk);
             }
             Mutex.Destroy(lk);
-        } else if (this.fp != null) {
-            this.fp.Close();
-            this.fp = null;
+        } else {
+            FileStream? curFp = this.fp;
+            if (curFp != null) {
+                curFp.Close();
+                this.fp = null;
+            }
         }
         if (gate != null) { gate.SignalAll(); }
     }

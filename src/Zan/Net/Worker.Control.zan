@@ -275,7 +275,7 @@ public partial class Worker {
                 + " program, not by this app -- ignoring " + cmd);
             return;
         }
-        TcpClient c = await TcpClient.ConnectAsync("127.0.0.1", ControlPort(),
+        TcpClient? c = await TcpClient.ConnectAsync("127.0.0.1", ControlPort(),
             ctlProbeMs);
         if (c == null || !c.IsConnected()) {
             Console.WriteLine("[Worker] no server on control port "
@@ -306,7 +306,7 @@ public partial class Worker {
 
     // 向控制端口发 PING 并按应答（含令牌核对）返回 CTL_FREE/CTL_OURS/CTL_FOREIGN/CTL_UNKNOWN。
     private static async int ProbeControlPort() {
-        TcpClient probe = await TcpClient.ConnectAsync("127.0.0.1",
+        TcpClient? probe = await TcpClient.ConnectAsync("127.0.0.1",
             ControlPort(), ctlProbeMs);
         if (probe == null || !probe.IsConnected()) { return Worker.CTL_FREE; }
         int _s = await probe.SendAsync("PING\n");

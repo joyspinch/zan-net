@@ -7,13 +7,15 @@ public class SseConnection : IDisposable {
     private string path;
     private bool open;
 
+    private SseConnection(TcpClient client, string path) {
+        this.client = client;
+        this.path = path;
+        this.open = true;
+    }
+
     // 工厂：Worker 完成 SSE 握手后构造。
     public static SseConnection Of(TcpClient client, string path) {
-        SseConnection c = new SseConnection();
-        c.client = client;
-        c.path = path;
-        c.open = true;
-        return c;
+        return new SseConnection(client, path);
     }
 
     // 订阅者请求的路径（如 "/events"）。

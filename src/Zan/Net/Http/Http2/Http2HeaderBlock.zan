@@ -10,17 +10,17 @@ namespace Zan.Net.Http.Http2;
 public class Http2HeaderBlock {
     public int streamId;
     public bool endStream;
-    private byte[] bytes;
+    private byte[]? bytes;
     private int count;
     private int fragments;
     private int limit;
 
-    public Http2HeaderBlock(int limit) { this.limit = limit > 0 ? limit : 0; }
+    public Http2HeaderBlock(int limit) { this.limit = limit > 0 ? limit : 0; this.bytes = null; }
 
-    public byte[] Accept(Http2Frame frame, byte[] payload) {
+    public byte[]? Accept(Http2Frame frame, byte[] payload) {
         int off;
         int len;
-        byte[] buf = this.AcceptSlice(frame, payload, out off, out len);
+        byte[]? buf = this.AcceptSlice(frame, payload, out off, out len);
         if (buf == null) { return null; }
         if (off == 0 && len == buf.Length) { return buf; }
         byte[] copy = new byte[len];
@@ -30,7 +30,7 @@ public class Http2HeaderBlock {
 
     // 零分配切片接收：单帧 HEADERS 完结时直接返回 (payload, outOffset, outLength)，免去临时数组分配与拷贝；
     // 多帧 CONTINUATION 完结时返回内部聚合缓冲。未完结或非头帧返回 null。
-    public byte[] AcceptSlice(Http2Frame frame, byte[] payload, out int outOffset, out int outLength) {
+    public byte[]? AcceptSlice(Http2Frame frame, byte[] payload, out int outOffset, out int outLength) {
         outOffset = 0;
         outLength = 0;
         if (frame == null) { throw new IOException("Null HTTP2 frame"); }
@@ -89,24 +89,28 @@ public class Http2HeaderBlock {
             throw new IOException("HTTP2 header block limit");
         }
         int need = this.count + size;
-        if (this.bytes == null || need > this.bytes.Length) {
-            long newCapL = this.bytes != null && this.bytes.Length > 0 ? (long)this.bytes.Length * 2L : 1024L;
+        byte[]? cur = this.bytes;
+        byte[] target;
+        if (cur == null || need > cur.Length) {
+            long newCapL = cur != null && cur.Length > 0 ? (long)cur.Length * 2L : 1024L;
             while (newCapL < (long)need) { newCapL = newCapL * 2L; }
             if (newCapL > (long)this.limit) { newCapL = (long)this.limit; }
             int newCap = (int)newCapL;
             byte[] grown = new byte[newCap];
-            if (this.count > 0 && this.bytes != null) { Buffer.BlockCopy(this.bytes, 0, grown, 0, this.count); }
+            if (this.count > 0 && cur != null) { Buffer.BlockCopy(cur, 0, grown, 0, this.count); }
             this.bytes = grown;
+            target = grown;
+        } else {
+            target = cur;
         }
-        if (size > 0) { Buffer.BlockCopy(payload, start, this.bytes, this.count, size); }
+        if (size > 0) { Buffer.BlockCopy(payload, start, target, this.count, size); }
         this.count = need;
         if ((frame.flags & Http2Flags.END_HEADERS) == 0) { return null; }
-        byte[] result = this.bytes;
         outOffset = 0;
         outLength = this.count;
         this.bytes = null;
         this.streamId = 0;
-        return result;
+        return target;
     }
 
     public static int DataOffset(Http2Frame frame, byte[] payload) {

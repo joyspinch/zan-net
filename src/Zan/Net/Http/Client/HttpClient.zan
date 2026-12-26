@@ -54,23 +54,23 @@ public partial class HttpClient : IDisposable {
     // 公钥固定：接受的服务器 SPKI SHA-256 固定值（base64）以及
     // 是否强制执行。正式版构建中强制保持开启；
     // 下面的开发开关在发布二进制中会被编译掉。
-    private List<string> tlsPins;
+    private List<string>? tlsPins;
     private bool pinningEnabled;
     // 证书策略：链/主机名校验不通过时逐连接裁决（见 SetCertPolicy）。
-    private CertPolicyFn certPolicy;
+    private CertPolicyFn? certPolicy;
     // cookie 存储；null = 不参与 cookie（Set-Cookie 只留在响应头里）。
-    private CookieJar jar;
+    private CookieJar? jar;
     // 取消探针；null = 不可取消（见 SetCancelProbe）。
-    private HttpCancelFn cancelProbe;
+    private HttpCancelFn? cancelProbe;
     // 上传进度探针；null = 不报进度（见 SetUploadProbe）。
-    private HttpUploadProgressFn uploadProbe;
+    private HttpUploadProgressFn? uploadProbe = null;
     // 内容解码器；null = 不解码（见 SetBoundedContentDecoder）。没装解码器又
     // 碰上带 Content-Encoding 的响应时直接报错，不把压缩字节当正文。
-    private HttpBoundedContentDecoder boundedContentDecoder;
+    private HttpBoundedContentDecoder? boundedContentDecoder = null;
     // 全局默认的内容解码器：逐个客户端装配太啰嗦时装一次。
-    private static HttpBoundedContentDecoder defaultBoundedContentDecoder;
+    private static HttpBoundedContentDecoder? defaultBoundedContentDecoder = null;
     // 共享外部调用预算；null 使用兼容的客户端 timeout 行为。
-    private ExternalCallPolicy callPolicy;
+    private ExternalCallPolicy? callPolicy;
     private string lastDownloadError;
     // 跨跳共享的绝对总截止时间（Socket.NativeMonotonicUs() 时基，微秒）。
     // 0 = 未武装：无 policy 的客户端保持旧的"每跳各自 timeout"语义；
@@ -80,13 +80,13 @@ public partial class HttpClient : IDisposable {
     private long totalDeadlineUs;
     // ---- keep-alive 连接池 ----
     private bool keepAliveEnabled;
-    private HttpConnectionPool pool;
+    private HttpConnectionPool? pool;
     private string traceParent;
     private bool hostSafe;
-    private string cachedKeepAliveTail;
+    private string? cachedKeepAliveTail;
 
     // 安全打开 64 位 FileStream；打开失败返回 null（用于不抛异常的下载与进度路径）。
-    private static FileStream TryOpenFile(string path, string mode) {
+    private static FileStream? TryOpenFile(string path, string mode) {
         try {
             return FileStream.Open(path, mode);
         } catch (Exception _e) {
@@ -158,7 +158,7 @@ public partial class HttpClient : IDisposable {
     // 与 DisableTlsVerify 的整体放开不同，每个连接都过策略，
     // 典型用途是老系统缺根证书时按已知签发者（GlobalSign/
     // Certum 签发的 Alibaba 证书）放行。
-    public HttpClient SetCertPolicy(CertPolicyFn fn) {
+    public HttpClient SetCertPolicy(CertPolicyFn? fn) {
         this.securityGate.WaitOne();
         try {
             this.RequireMutableSecurity();
@@ -178,8 +178,9 @@ public partial class HttpClient : IDisposable {
         } else {
             ctx = TlsContext.CreateClient();
         }
-        if (ctx != null && this.certPolicy != null) {
-            ctx.SetCertPolicy(this.certPolicy);
+        CertPolicyFn? cp = this.certPolicy;
+        if (cp != null) {
+            ctx.SetCertPolicy(cp);
         }
         return ctx;
     }
@@ -193,7 +194,7 @@ public partial class HttpClient : IDisposable {
     }
 
     // 本客户端的 cookie 存储，未启用时为 null。
-    public CookieJar Cookies() {
+    public CookieJar? Cookies() {
         return this.jar;
     }
 
@@ -203,7 +204,7 @@ public partial class HttpClient : IDisposable {
     // 线程），因此它只应读一个共享标志，不要在里面做别的事。已落盘的
     // 字节会保留，下一次调用同一个 <see cref="DownloadBinaryToFileAsync"/>
     // 会用 Range 从断点续下。
-    public HttpClient SetCancelProbe(HttpCancelFn f) {
+    public HttpClient SetCancelProbe(HttpCancelFn? f) {
         this.cancelProbe = f;
         return this;
     }
@@ -214,7 +215,7 @@ public partial class HttpClient : IDisposable {
     // （上传跑在工作线程时就是工作线程），只应更新共享进度并封送
     // 回 UI，不要在里面做别的事。目前 <see cref="UploadFileBytesAsync"/>
     // 汇报进度；其余请求不装探针。
-    public HttpClient SetUploadProbe(HttpUploadProgressFn f) {
+    public HttpClient SetUploadProbe(HttpUploadProgressFn? f) {
         this.uploadProbe = f;
         return this;
     }
@@ -285,28 +286,30 @@ public partial class HttpClient : IDisposable {
 
     // 绑定统一外部调用预算。连接/读写仍复用现有 HTTP
     // 实现；请求/响应大小和重试能力由调用方按 policy 显式声明。
-    public HttpClient SetCallPolicy(ExternalCallPolicy policy) {
+    public HttpClient SetCallPolicy(ExternalCallPolicy? policy) {
         this.securityGate.WaitOne();
         try {
             this.RequireMutableSecurity();
-            this.callPolicy = HttpClient.CopyCallPolicy(policy);
-            if (this.callPolicy != null) { this.timeout = this.callPolicy.TotalTimeoutMs(); }
+            ExternalCallPolicy? cp = HttpClient.CopyCallPolicy(policy);
+            this.callPolicy = cp;
+            if (cp != null) { this.timeout = cp.TotalTimeoutMs(); }
             this.totalDeadlineUs = 0;
             return this;
         } finally { this.securityGate.ReleaseMutex(); }
     }
 
     // 当前外部调用预算的独立副本；未绑定时返回 null。
-    public ExternalCallPolicy CallPolicy() {
+    public ExternalCallPolicy? CallPolicy() {
         return HttpClient.CopyCallPolicy(this.callPolicy);
     }
 
     // 策略目标是否允许连接（调用前假定安全状态已冻结或由调用方按需冻结）。
     private bool IsTargetPolicyAllowed() {
-        if (this.callPolicy == null) { return true; }
+        ExternalCallPolicy? cp = this.callPolicy;
+        if (cp == null) { return true; }
         return ExternalTargetPolicy.IsClientAllowed(this.host, this.port,
-            this.useTls, this.callPolicy.AllowsLoopback(),
-            this.callPolicy.AllowsHttp(), this.callPolicy.LocalHttpOnly());
+            this.useTls, cp.AllowsLoopback(),
+            cp.AllowsHttp(), cp.LocalHttpOnly());
     }
 
     // 绑定 policy 后，目标必须在建连前通过同一个 URL/地址策略；
@@ -324,8 +327,9 @@ public partial class HttpClient : IDisposable {
     // 绑定 policy 后，正文在建连前按统一 max request bytes 拒绝，
     // 避免副作用请求已经上线。超限时抛 HttpRequestException。
     private void CheckRequestLimit(long bodyBytes) {
-        if (this.callPolicy == null) { return; }
-        long limit = (long)this.callPolicy.MaxRequestBytes();
+        ExternalCallPolicy? cp = this.callPolicy;
+        if (cp == null) { return; }
+        long limit = (long)cp.MaxRequestBytes();
         if (limit > 0 && bodyBytes > limit) {
             throw new HttpRequestException(
                 "request body exceeds " + Convert.ToString(limit) + " bytes");
@@ -335,8 +339,9 @@ public partial class HttpClient : IDisposable {
     // HttpFramer 的响应正文上限：无 policy 时沿用此前的 64 MiB，
     // 有 policy 时由调用方显式预算覆盖。
     private int ResponseLimit() {
-        if (this.callPolicy == null) { return 67108864; }
-        int limit = this.callPolicy.MaxResponseBytes();
+        ExternalCallPolicy? cp = this.callPolicy;
+        if (cp == null) { return 67108864; }
+        int limit = cp.MaxResponseBytes();
         if (limit > 0) { return limit; }
         return 67108864;
     }
@@ -346,8 +351,9 @@ public partial class HttpClient : IDisposable {
     // totalDeadlineUs 已武装时，阶段预算还要再与"总剩余时间"取较小值：
     // 重定向每一跳继承同一个绝对时刻，任何通道都无法超出共享 total。
     private int BudgetMin(int phaseMs) {
-        if (this.callPolicy == null) { return this.timeout; }
-        int total = this.callPolicy.TotalTimeoutMs();
+        ExternalCallPolicy? cp = this.callPolicy;
+        if (cp == null) { return this.timeout; }
+        int total = cp.TotalTimeoutMs();
         if (phaseMs > 0 && total > 0) { phaseMs = phaseMs < total ? phaseMs : total; }
         else if (phaseMs <= 0) { phaseMs = total; }
         if (this.totalDeadlineUs > 0 && phaseMs > 0) {
@@ -361,23 +367,27 @@ public partial class HttpClient : IDisposable {
 
     // 绑定 policy 后的连接阶段预算；未绑定时退回客户端 timeout。
     private int ConnectBudget() {
-        if (this.callPolicy == null) { return this.timeout; }
-        return this.BudgetMin(this.callPolicy.ConnectTimeoutMs());
+        ExternalCallPolicy? cp = this.callPolicy;
+        if (cp == null) { return this.timeout; }
+        return this.BudgetMin(cp.ConnectTimeoutMs());
     }
     // 绑定 policy 后的写阶段预算；未绑定时退回客户端 timeout。
     private int WriteBudget() {
-        if (this.callPolicy == null) { return this.timeout; }
-        return this.BudgetMin(this.callPolicy.WriteTimeoutMs());
+        ExternalCallPolicy? cp = this.callPolicy;
+        if (cp == null) { return this.timeout; }
+        return this.BudgetMin(cp.WriteTimeoutMs());
     }
     // 绑定 policy 后的读阶段预算；未绑定时退回客户端 timeout。
     private int ReadBudget() {
-        if (this.callPolicy == null) { return this.timeout; }
-        return this.BudgetMin(this.callPolicy.ReadTimeoutMs());
+        ExternalCallPolicy? cp = this.callPolicy;
+        if (cp == null) { return this.timeout; }
+        return this.BudgetMin(cp.ReadTimeoutMs());
     }
     // 绑定 policy 后的流式空闲窗口预算（SSE/下载逐块续期）；未绑定时退回客户端 timeout。
     private int IdleBudget() {
-        if (this.callPolicy == null) { return this.timeout; }
-        return this.BudgetMin(this.callPolicy.IdleTimeoutMs());
+        ExternalCallPolicy? cp = this.callPolicy;
+        if (cp == null) { return this.timeout; }
+        return this.BudgetMin(cp.IdleTimeoutMs());
     }
     // TLS 握手预算，与连接阶段共用同一档。
     private int HandshakeBudget() {
@@ -386,8 +396,9 @@ public partial class HttpClient : IDisposable {
     // 绑定 policy 后的总预算（已扣除总截止时间的已耗部分）；
     // 未绑定时返回 0（表示无总截止）。
     private int TotalBudget() {
-        if (this.callPolicy == null) { return 0; }
-        int total = this.callPolicy.TotalTimeoutMs();
+        ExternalCallPolicy? cp = this.callPolicy;
+        if (cp == null) { return 0; }
+        int total = cp.TotalTimeoutMs();
         if (this.totalDeadlineUs > 0 && total > 0) {
             long remainMs = (this.totalDeadlineUs - Socket.NativeMonotonicUs())
                 / 1000;
@@ -403,12 +414,13 @@ public partial class HttpClient : IDisposable {
     // 通道随后调用）从第一跳起点计时，重定向各跳继承同一时刻。
     private void ArmTotalBudget() {
         this.FreezeSecurity();
-        if (this.callPolicy == null) {
+        ExternalCallPolicy? cp = this.callPolicy;
+        if (cp == null) {
             this.totalDeadlineUs = 0;
             return;
         }
         if (this.totalDeadlineUs > 0) { return; }
-        int total = this.callPolicy.TotalTimeoutMs();
+        int total = cp.TotalTimeoutMs();
         this.totalDeadlineUs = total > 0
             ? Socket.NativeMonotonicUs() + total * 1000L
             : 0;
@@ -430,8 +442,9 @@ public partial class HttpClient : IDisposable {
     public void Dispose() {
         this.FreezeSecurity();
         this.Close();
-        if (this.pool != null) {
-            this.pool.Dispose();
+        HttpConnectionPool? p = this.pool;
+        if (p != null) {
+            p.Dispose();
             this.pool = null;
         }
         this.securityGate.Dispose();
@@ -446,21 +459,23 @@ public partial class HttpClient : IDisposable {
     }
 
     private void ClosePoolConnections() {
-        if (this.pool != null) { this.pool.CloseAll(); }
+        HttpConnectionPool? p = this.pool;
+        if (p != null) { p.CloseAll(); }
     }
 
     // 配置底层弹性连接池规格与生命周期参数。
     public HttpClient SetConnectionPool(int maxConnections, int maxIdleConnections, long idleTimeoutMs, long maxLifetimeMs) {
-        if (this.pool == null) {
+        HttpConnectionPool? p = this.pool;
+        if (p == null) {
             this.pool = new HttpConnectionPool(maxConnections, maxIdleConnections, idleTimeoutMs, maxLifetimeMs);
         } else {
-            this.pool.SetLimits(maxConnections, maxIdleConnections, idleTimeoutMs, maxLifetimeMs);
+            p.SetLimits(maxConnections, maxIdleConnections, idleTimeoutMs, maxLifetimeMs);
         }
         return this;
     }
 
     // 获取底层连接池实例。
-    public HttpConnectionPool ConnectionPool() {
+    public HttpConnectionPool? ConnectionPool() {
         return this.pool;
     }
 
@@ -560,7 +575,8 @@ public partial class HttpClient : IDisposable {
     }
 
     private string RequestHead(string method, string path, long bodyLen, bool close, bool json) {
-        if (!json && bodyLen <= 0 && !close && this.cachedKeepAliveTail != null
+        string? tail = this.cachedKeepAliveTail;
+        if (!json && bodyLen <= 0 && !close && tail != null
             && this.defaultHeaders.Count == 0 && this.callPolicy == null
             && this.jar == null && (this.traceParent == null || this.traceParent.Length == 0)
             && Activity.Current == null) {
@@ -571,12 +587,12 @@ public partial class HttpClient : IDisposable {
             }
             int ml = method.Length;
             int pl = path.Length;
-            int tl = this.cachedKeepAliveTail.Length;
+            int tl = tail.Length;
             byte[] buf = new byte[ml + 1 + pl + tl];
             Buffer.CopyString(method, 0, buf, 0, ml);
             buf[ml] = 32;
             Buffer.CopyString(path, 0, buf, ml + 1, pl);
-            Buffer.CopyString(this.cachedKeepAliveTail, 0, buf, ml + 1 + pl, tl);
+            Buffer.CopyString(tail, 0, buf, ml + 1 + pl, tl);
             return Buffer.GetString(buf, 0, ml + 1 + pl + tl);
         }
         if (!HttpClient.IsMethodSafe(method) || !this.hostSafe
@@ -614,10 +630,11 @@ public partial class HttpClient : IDisposable {
         // 策略声明了幂等键、而调用方没自己设置该头时，把它发出去。
         // 不发出去的话服务端无从按键去重，"可重试"也就没有幂等前提
         // ——策略里的键只是本地的一个标记。
-        if (this.callPolicy != null && this.callPolicy.IsIdempotent()
+        ExternalCallPolicy? cp = this.callPolicy;
+        if (cp != null && cp.IsIdempotent()
             && (!hasCustom || !this.HasHeaderName("Idempotency-Key"))) {
             sb.Append("Idempotency-Key: ");
-            sb.Append(this.callPolicy.IdempotencyKey());
+            sb.Append(cp.IdempotencyKey());
             sb.Append("\r\n");
         }
 
@@ -631,8 +648,9 @@ public partial class HttpClient : IDisposable {
             }
         }
 
-        if (this.jar != null && (!hasCustom || !this.HasHeaderName("Cookie"))) {
-            string cookies = this.jar.HeaderValue(this.host, path, this.useTls);
+        CookieJar? j = this.jar;
+        if (j != null && (!hasCustom || !this.HasHeaderName("Cookie"))) {
+            string cookies = j.HeaderValue(this.host, path, this.useTls);
             if (cookies.Length > 0) {
                 sb.Append("Cookie: ");
                 sb.Append(cookies);
@@ -649,8 +667,9 @@ public partial class HttpClient : IDisposable {
         if (!hasCustom || !this.HasHeaderName("traceparent")) {
             string tp = this.traceParent;
             if (tp == null || tp.Length == 0) {
-                if (Activity.Current != null) {
-                    tp = Activity.Current.ToTraceParent();
+                Activity? act = Activity.Current;
+                if (act != null) {
+                    tp = act.ToTraceParent();
                 }
             }
             if (tp != null && tp.Length > 0) {
@@ -684,8 +703,9 @@ public partial class HttpClient : IDisposable {
 
 
     private void AbsorbCookiesView(string path, StringView raw) {
-        if (this.jar == null) { return; }
-        this.jar.AbsorbHeadView(this.host, path, raw);
+        CookieJar? j = this.jar;
+        if (j == null) { return; }
+        j.AbsorbHeadView(this.host, path, raw);
     }
 
     // 报告连接失败，区分被拒绝的连接与超时耗尽的截止时间。
@@ -708,7 +728,7 @@ public partial class HttpClient : IDisposable {
     }
 
     // 单次 DNS 解析并在 TcpClient 中遍历 A/AAAA 记录尝试连接。
-    private async TcpClient ConnectTarget() {
+    private async TcpClient? ConnectTarget() {
         return await HttpConnector.ConnectTcpAsync(this.host, this.port, this.ConnectBudget(),
             this.useTls && this.verifyTls, this.callPolicy);
     }
@@ -721,7 +741,8 @@ public partial class HttpClient : IDisposable {
     private async HttpResponse RequestAsync(string method, string path, string body, bool json = false) {
         this.ResetTotalBudget();
         HttpResponse response = await this.RequestOnceWithRetry(method, path, body, json);
-        if (this.callPolicy == null || this.callPolicy.MaxRedirects() <= 0) {
+        ExternalCallPolicy? cp = this.callPolicy;
+        if (cp == null || cp.MaxRedirects() <= 0) {
             return response;
         }
         List<string> visited = new List<string>();
@@ -747,7 +768,7 @@ public partial class HttpClient : IDisposable {
                 // 的 URL 解析成绝对地址再走同一套目标校验。
                 string resolved = HttpClient.ResolveLocation(currentPath, location,
                     current.useTls, current.host, current.port);
-                ExternalTarget target = ExternalTarget.Parse(resolved);
+                ExternalTarget? target = ExternalTarget.Parse(resolved);
                 if (target == null || visited.Contains(target.Canonical())) {
                     current.ClosePoolConnections();
                     throw new HttpRequestException(
@@ -808,7 +829,7 @@ public partial class HttpClient : IDisposable {
     // 帧格式错都归这一种，而编程错误（空引用之类）不会被误当成网络
     // 抖动重试。
     private async HttpResponse RequestOnceWithRetry(string method, string path, string body, bool json) {
-        ExternalCallPolicy policy = this.callPolicy;
+        ExternalCallPolicy? policy = this.callPolicy;
         if (policy == null || policy.RetryAttempts() <= 0) {
             return await this.RequestOnceAsync(method, path, body, json);
         }
@@ -819,12 +840,13 @@ public partial class HttpClient : IDisposable {
         int maxAttempts = policy.RetryAttempts();
         int attempt = 0;
         while (true) {
-            HttpResponse response = null;
+            HttpResponse? response = null;
             int status = 0;
-            HttpRequestException failure = null;
+            HttpRequestException? failure = null;
             try {
-                response = await this.RequestOnceAsync(method, path, body, json);
-                status = response.statusCode;
+                HttpResponse r = await this.RequestOnceAsync(method, path, body, json);
+                response = r;
+                status = r.statusCode;
             } catch (HttpRequestException ex) {
                 failure = ex;
                 status = 0;
@@ -839,6 +861,7 @@ public partial class HttpClient : IDisposable {
                 continue;
             }
             if (failure != null) { throw failure; }
+            if (response == null) { throw new HttpRequestException("missing response"); }
             return response;
         }
     }
@@ -855,10 +878,10 @@ public partial class HttpClient : IDisposable {
     // 清扫器挂断套接字后握手通常以普通失败收场（stream == null），
     // 因此过期判断必须先于 stream 判空，否则超时会被报成一般握手失败。
     // 在同一 deadline 清扫下执行 TLS 握手；超时返回 null。
-    private async TlsStream ConnectTls(TlsContext ctx, nint sock) {
-        HttpDeadlineToken watch = HttpDeadline.Arm(sock,
+    private async TlsStream? ConnectTls(TlsContext ctx, nint sock) {
+        HttpDeadlineToken? watch = HttpDeadline.Arm(sock,
             this.HandshakeBudget(), this.TotalBudget());
-        TlsStream stream = await TlsStream.ConnectAsync(ctx, sock, this.host,
+        TlsStream? stream = await TlsStream.ConnectAsync(ctx, sock, this.host,
             this.HandshakeBudget());
         bool late = HttpDeadline.Expired(watch);
         HttpDeadline.Disarm(watch);
@@ -870,9 +893,10 @@ public partial class HttpClient : IDisposable {
         return stream;
     }
 
-    private byte[] TryBuildFastRequestBytes(string method, string path, string body,
+    private byte[]? TryBuildFastRequestBytes(string method, string path, string body,
                                             PooledHttpConnection channel, out int totalLen) {
-        if ((body == null || body.Length == 0) && this.cachedKeepAliveTail != null
+        string? tail = this.cachedKeepAliveTail;
+        if ((body == null || body.Length == 0) && tail != null
             && this.defaultHeaders.Count == 0 && this.callPolicy == null
             && this.jar == null && (this.traceParent == null || this.traceParent.Length == 0)
             && Activity.Current == null) {
@@ -883,13 +907,13 @@ public partial class HttpClient : IDisposable {
             }
             int ml = method.Length;
             int pl = path.Length;
-            int tl = this.cachedKeepAliveTail.Length;
+            int tl = tail.Length;
             int total = ml + 1 + pl + tl;
             byte[] buf = channel.EnsureReqScratch(total);
             Buffer.CopyString(method, 0, buf, 0, ml);
             buf[ml] = 32;
             Buffer.CopyString(path, 0, buf, ml + 1, pl);
-            Buffer.CopyString(this.cachedKeepAliveTail, 0, buf, ml + 1 + pl, tl);
+            Buffer.CopyString(tail, 0, buf, ml + 1 + pl, tl);
             totalLen = total;
             return buf;
         }
@@ -906,20 +930,21 @@ public partial class HttpClient : IDisposable {
             return this.ApplyContentEncoding(response);
         }
         this.FreezeSecurity();
-        if (!this.keepAliveEnabled || this.pool == null) {
+        HttpConnectionPool? poolRef = this.pool;
+        if (!this.keepAliveEnabled || poolRef == null) {
             HttpResponse unpooled = await this.RequestUnpooledAsync(method, path, body);
             return this.ApplyContentEncoding(unpooled);
         }
-        HttpConnectionPool requestPool = this.pool;
+        HttpConnectionPool requestPool = poolRef;
         bool retryStale = method == "GET" || method == "HEAD";
-        HttpResponse readyResp = null;
+        HttpResponse? readyResp = null;
         bool needContentDecode = false;
         while (true) {
             bool hasPermit = false;
-            PooledHttpConnection channel = requestPool.TryRentOrPermitSync(out hasPermit, retryStale);
-            if (channel == null && !hasPermit) {
+            PooledHttpConnection? chOpt = requestPool.TryRentOrPermitSync(out hasPermit, retryStale);
+            if (chOpt == null && !hasPermit) {
                 try {
-                    channel = await requestPool.RentOrPermitAsync(this.ConnectBudget());
+                    chOpt = await requestPool.RentOrPermitAsync(this.ConnectBudget());
                 } catch (HttpRequestException e) {
                     if (requestPool.AllowsOverflow()) {
                         HttpResponse ov = await this.RequestUnpooledAsync(method, path, body);
@@ -928,40 +953,44 @@ public partial class HttpClient : IDisposable {
                     throw e;
                 }
             }
-            bool reused = channel != null;
+            bool reused = chOpt != null;
             if (!reused) {
                 try {
-                    channel = await this.OpenChannel(true);
+                    chOpt = await this.OpenChannel(true);
                 } finally {
-                    if (channel == null) { requestPool.ReleasePermit(); }
+                    if (chOpt == null) { requestPool.ReleasePermit(); }
                 }
-                if (channel == null) { this.FailConnect(); }
+                if (chOpt == null) { this.FailConnect(); throw new HttpRequestException("connect failed"); }
             }
+            if (chOpt == null) { this.FailConnect(); throw new HttpRequestException("connect failed"); }
+            PooledHttpConnection channel = chOpt;
 
-            HttpDeadlineToken watch = null;
+            HttpDeadlineToken? watch = null;
             bool keep = false;
             try {
                 int reqLen = 0;
-                byte[] reqBytes = this.TryBuildFastRequestBytes(method, path, body, channel, out reqLen);
-                string reqOwned = null;
+                byte[]? reqBytes = this.TryBuildFastRequestBytes(method, path, body, channel, out reqLen);
+                string? reqOwned = null;
                 if (reqBytes == null) {
-                    reqOwned = this.BuildRequest(method, path, body, false);
-                    reqLen = reqOwned.Length;
+                    string ro = this.BuildRequest(method, path, body, false);
+                    reqOwned = ro;
+                    reqLen = ro.Length;
                 }
                 watch = HttpDeadline.Rearm(channel.deadlineWatch, channel.conn.Sock(),
                     this.WriteBudget(), this.TotalBudget());
                 channel.deadlineWatch = watch;
                 int sent = 0;
                 if (reqBytes != null) {
-                    if (channel.tls != null) {
-                        long syncRes = channel.tls.TrySendBytesSyncRaw(reqBytes, 0, reqLen);
+                    TlsStream? ts = channel.tls;
+                    if (ts != null) {
+                        long syncRes = ts.TrySendBytesSyncRaw(reqBytes, 0, reqLen);
                         if (syncRes >= 0L) {
                             sent = (int)syncRes;
                         } else if (syncRes == -1L) {
                             sent = -1;
                         } else {
                             int alreadyEnc = (int)((-syncRes) - 2L);
-                            int remSent = await channel.tls.SendBytesAsync(
+                            int remSent = await ts.SendBytesAsync(
                                 reqBytes, alreadyEnc, reqLen - alreadyEnc);
                             sent = remSent >= 0 ? reqLen : -1;
                         }
@@ -977,7 +1006,7 @@ public partial class HttpClient : IDisposable {
                             sent = off + (remSent > 0 ? remSent : 0);
                         }
                     }
-                } else {
+                } else if (reqOwned != null) {
                     sent = await this.WriteTextRequest(channel, reqOwned);
                 }
                 bool writeOk = sent == reqLen;
@@ -989,10 +1018,11 @@ public partial class HttpClient : IDisposable {
                 }
 
                 if (writeOk) {
-                    HttpFramer fr = channel.framer;
+                    HttpFramer? fr = channel.framer;
+                    if (fr == null) { throw new HttpRequestException("channel framer missing"); }
                     HttpDeadline.Touch(watch, this.ReadBudget());
                     int he = 0;
-                    HttpResponse resp = null;
+                    HttpResponse? resp = null;
                     while (true) {
                         if (!fr.TryReadHeadSync(65536, false, out he)) {
                             he = await fr.ReadHeadContinue(65536);
@@ -1001,11 +1031,12 @@ public partial class HttpClient : IDisposable {
                         if (he < 0) {
                             throw new HttpRequestException("response header block exceeds 65536 bytes");
                         }
-                        resp = HttpResponse.ParseView(fr.HeadView(he));
-                        if (resp.statusCode < 100) {
+                        HttpResponse parsed = HttpResponse.ParseView(fr.HeadView(he));
+                        resp = parsed;
+                        if (parsed.statusCode < 100) {
                             throw new HttpRequestException("response framing malformed");
                         }
-                        if (resp.statusCode >= 200 || resp.statusCode == 101) { break; }
+                        if (parsed.statusCode >= 200 || parsed.statusCode == 101) { break; }
                         fr.Consume(he);
                     }
                     if (resp == null) {
@@ -1063,6 +1094,7 @@ public partial class HttpClient : IDisposable {
             }
             retryStale = false;
         }
+        if (readyResp == null) { throw new HttpRequestException("missing response"); }
         if (needContentDecode) {
             return this.ApplyContentEncoding(readyResp);
         }

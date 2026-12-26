@@ -309,7 +309,7 @@ public class WorkerWs {
             // Register before onOpen so the callback can immediately use Push.
             WorkerWs.Attach(conn, writer, client);
             attached = true;
-            ConnectionHandler onUp = w.OpenHandler();
+            ConnectionHandler? onUp = w.OpenHandler();
             if (onUp != null) {
                 try { await onUp(conn); }
                 catch (Exception failure) { w.NoteCallbackFailure("onConnect", failure); return; }
@@ -329,7 +329,7 @@ public class WorkerWs {
                 client.Close();
             }
             w.DropConn();
-            ConnectionCloseHandler onDown = w.onClose;
+            ConnectionCloseHandler? onDown = w.onClose;
             if (attached && onDown != null) {
                 try { await onDown(conn); }
                 catch (Exception failure) { w.NoteCallbackFailure("onClose", failure); }
@@ -341,7 +341,7 @@ public class WorkerWs {
     private static async void ServeMessages(Worker w, TcpClient client, Connection conn,
                                             WsReader reader, WsWriter writer) {
         WsAssembler asm = new WsAssembler(reader.MaxLen());
-        MessageHandler onFrameData = w.MessageHandlerOf();
+        MessageHandler? onFrameData = w.MessageHandlerOf();
         bool active = true;
         while (active && !conn.IsClosed()) {
             int total = reader.FrameSize();

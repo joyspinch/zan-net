@@ -4,10 +4,10 @@ namespace Zan.Net.Http.Hpack;
 
 // RFC 7541 附录 B: HPACK 规范霍夫曼编码与解码器（预组合 8-bit 单字节扁平 DFA 状态表）。
 public class HpackHuffman {
-    private static int[] codes;
-    private static int[] lens;
-    private static int[] dfaByte;
-    private static bool[] dfaAccept;
+    private static int[]? codes = null;
+    private static int[]? lens = null;
+    private static int[]? dfaByte = null;
+    private static bool[]? dfaAccept = null;
 
     private static void EnsureInit() {
         if (dfaByte != null) { return; }
@@ -208,7 +208,8 @@ public class HpackHuffman {
     public static int EncodedLength(string s) {
         if (s == null || s.Length == 0) { return 0; }
         EnsureInit();
-        int[] lArr = lens;
+        int[]? lArr = lens;
+        if (lArr == null) { return 0; }
         int slen = s.Length;
         long totalBits = 0;
         for (int i = 0; i < slen; i = i + 1) {
@@ -221,8 +222,9 @@ public class HpackHuffman {
     public static int EncodeInto(string s, byte[] dst, int offset) {
         if (s == null || s.Length == 0) { return 0; }
         EnsureInit();
-        int[] cArr = codes;
-        int[] lArr = lens;
+        int[]? cArr = codes;
+        int[]? lArr = lens;
+        if (cArr == null || lArr == null) { return 0; }
         int slen = s.Length;
         int p = offset;
         long accum = 0;
@@ -249,18 +251,23 @@ public class HpackHuffman {
 
     // 将输入字节流通过 8-bit 整字节 DFA 单次查表解码为原始文本（RFC 7541 §5.2），复用 scratch 缓冲区以消除临时分配。
     // 若霍夫曼码非法或包含 EOS 符号，返回 null。
-    public static string DecodeWithScratch(byte[] buf, int offset, int length, ref byte[] scratch) {
+    public static string? DecodeWithScratch(byte[] buf, int offset, int length, ref byte[]? scratch) {
         if (buf == null || offset < 0 || length < 0 || offset > buf.Length || length > buf.Length - offset || length > 65536) { return null; }
         if (length == 0) { return ""; }
         EnsureInit();
-        int[] byteTbl = dfaByte;
+        int[]? byteTbl = dfaByte;
+        bool[]? acceptTbl = dfaAccept;
+        if (byteTbl == null || acceptTbl == null) { return null; }
         // RFC 7541 最短码长 5 位，解码长度必 <= floor(length * 8 / 5)
         int need = (length * 8) / 5 + 4;
-        byte[] outBuf = scratch;
-        if (outBuf == null || outBuf.Length < need) {
+        byte[]? prevBuf = scratch;
+        byte[] outBuf;
+        if (prevBuf == null || prevBuf.Length < need) {
             int cap = need < 256 ? 256 : need;
             outBuf = new byte[cap];
             if (cap <= 65536) { scratch = outBuf; }
+        } else {
+            outBuf = prevBuf;
         }
         int outLen = 0;
         int st = 0;
@@ -280,14 +287,14 @@ public class HpackHuffman {
                 }
             }
         }
-        if (!dfaAccept[st]) { return null; }
+        if (!acceptTbl[st]) { return null; }
         return outBuf.ToStr(0, outLen);
     }
 
     // 将输入字节流通过 8-bit 整字节 DFA 查表解码为原始文本（RFC 7541 §5.2）。
     // 若霍夫曼码非法或包含 EOS 符号，返回 null。
-    public static string Decode(byte[] buf, int offset, int length) {
-        byte[] scratch = null;
+    public static string? Decode(byte[] buf, int offset, int length) {
+        byte[]? scratch = null;
         return HpackHuffman.DecodeWithScratch(buf, offset, length, ref scratch);
     }
 

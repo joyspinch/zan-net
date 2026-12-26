@@ -12,21 +12,24 @@ public class WsReader {
     private bool readBusy;
     private int activeSends;
     private bool transportClosing;
-    private TcpClient closingConn;
-    private TlsStream closingStream;
-    private TlsContext closingContext;
+    private TcpClient? closingConn;
+    private TlsStream? closingStream;
+    private TlsContext? closingContext;
     public nint sock;
-    public TlsStream tlsSrc;
+    public TlsStream? tlsSrc;
     public byte[] buf;
     public int len;
     public int cap;
-    public byte[] tmp;
+    public byte[]? tmp;
     public int start;
     // 单消息最大字节上限，防大帧声明引发 OOM。
     public int maxLen;
 
     public WsReader(nint sock) {
         this.receiveSync = new object();
+        this.closingConn = null;
+        this.closingStream = null;
+        this.closingContext = null;
         this.sock = sock;
         this.tlsSrc = null;
         this.cap = 65536;
@@ -93,7 +96,7 @@ public class WsReader {
     }
 
     // 会话所有权一次性转移；Shutdown 唤醒挂起读，待读写全部退出后再释放句柄。
-    internal void CloseTransport(TcpClient conn, TlsStream stream, TlsContext context) {
+    internal void CloseTransport(TcpClient? conn, TlsStream? stream, TlsContext? context) {
         lock (this.receiveSync) {
             if (this.transportClosing) { return; }
             this.transportClosing = true;
@@ -121,9 +124,9 @@ public class WsReader {
     }
 
     private void DrainTransport() {
-        TcpClient conn = null;
-        TlsStream stream = null;
-        TlsContext context = null;
+        TcpClient? conn = null;
+        TlsStream? stream = null;
+        TlsContext? context = null;
         lock (this.receiveSync) {
             if (this.readBusy || this.activeSends > 0) { return; }
             conn = this.closingConn;
@@ -150,7 +153,7 @@ public class WsReader {
     // 返回 >0 读取字节数，0 EOF/已失效，-1 空闲超时。
     public async int FillMore(int timeoutMs) {
         nint handle = -1;
-        TlsStream source = null;
+        TlsStream? source = null;
         lock (this.receiveSync) {
             if (this.stopped || this.readBusy) { return 0; }
             handle = this.sock;
@@ -164,8 +167,12 @@ public class WsReader {
                 lock (this.receiveSync) { if (this.stopped) { return 0; } }
                 int n = 0;
                 bool direct = this.len == 0 && source == null;
-                if (!direct && this.tmp == null) { this.tmp = new byte[65537]; }
-                byte[] dst = direct ? this.buf : this.tmp;
+                byte[]? tmpBuf = this.tmp;
+                if (!direct && tmpBuf == null) {
+                    tmpBuf = new byte[65537];
+                    this.tmp = tmpBuf;
+                }
+                byte[] dst = direct ? this.buf : (tmpBuf != null ? tmpBuf : this.buf);
                 int dstCap = direct ? Math.Min(this.cap, 65536) : 65536;
                 // Leave room for a partial frame header at the payload limit.
                 long room = (long)this.maxLen + 65536L - this.len;
@@ -195,7 +202,7 @@ public class WsReader {
                             this.len = n;
                         } else {
                             this.Ensure(this.len + n);
-                            Buffer.BlockCopy(this.tmp, 0, this.buf, this.len, n);
+                            Buffer.BlockCopy(dst, 0, this.buf, this.len, n);
                             this.len = this.len + n;
                         }
                         return n;

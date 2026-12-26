@@ -35,7 +35,7 @@ public class ExternalTarget {
     // 严格 IPv4/IPv6 字面量或合法 DNS 名（拒绝 localhost、.local/.localhost
     // 结尾、空标签、连字符位置非法）。path 恒以 "/" 开头；query 保留 "?"
     // 前缀原样返回，不做解码。
-    public static ExternalTarget Parse(string url) {
+    public static ExternalTarget? Parse(string url) {
         if (url == null) { return null; }
         int n = url.Length;
         if (n < 8) { return null; }
@@ -198,7 +198,7 @@ public class ExternalTarget {
             canonicalStr = url;
         } else {
             int pLen = 0;
-            byte[] pBuf = null;
+            byte[] pBuf = new byte[0];
             if (port != defaultPort) {
                 pBuf = new byte[8];
                 int tmp = port;

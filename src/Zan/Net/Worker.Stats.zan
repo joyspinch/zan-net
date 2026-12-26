@@ -9,7 +9,7 @@ namespace Zan.Net;
 // Worker.Stats.zan - 状态屏打印 (Banner)、共享内存性能指标采集与 Status 报表生成
 public partial class Worker {
     private static long statOsHandle = 0;
-    private static SharedTable statTable = null;
+    private static SharedTable? statTable = null;
 
     // 前台主进程服务状态监控与吞吐指标打印周期（秒）。
     private static int statusInterval = 10;
@@ -94,7 +94,7 @@ public partial class Worker {
     }
 
     private static void StatsDestroy() {
-        SharedTable t = statTable;
+        SharedTable? t = statTable;
         statOsHandle = 0;
         if (t == null) { return; }
         statTable = null;
@@ -188,7 +188,7 @@ public partial class Worker {
     }
 
     private static void StatsPublish() {
-        SharedTable t = statTable;
+        SharedTable? t = statTable;
         if (t == null) { return; }
         if (!t.IsOpen()) { return; }
         string key = StatsKey(ProcessHost.WorkerId());
@@ -210,7 +210,7 @@ public partial class Worker {
 
     // 读取指定 worker 行的统计列；统计表不可用时返回 0。
     private static long StatsRead(int wid, string column) {
-        SharedTable t = statTable;
+        SharedTable? t = statTable;
         if (t == null) { return 0; }
         if (!t.IsOpen()) { return 0; }
         return t.GetInt(StatsKey(wid), column);

@@ -11,11 +11,11 @@ public partial class HttpClient {
     // A physical channel carries no pool permit. The caller owns it until it
     // either returns it to the pool or disposes it. Streaming callers own their
     // reads directly and do not need a buffered response framer.
-    private async PooledHttpConnection OpenChannel(bool buffered) {
-        TcpClient conn = await this.ConnectTarget();
+    private async PooledHttpConnection? OpenChannel(bool buffered) {
+        TcpClient? conn = await this.ConnectTarget();
         if (conn == null) { return null; }
-        TlsContext ctx = null;
-        TlsStream stream = null;
+        TlsContext? ctx = null;
+        TlsStream? stream = null;
         bool opened = false;
         try {
             if (this.useTls) {
@@ -34,7 +34,7 @@ public partial class HttpClient {
                     throw new HttpRequestException(err);
                 }
             }
-            HttpFramer fr = null;
+            HttpFramer? fr = null;
             if (buffered) {
                 if (stream != null) { fr = HttpFramerTls.Create(stream); }
                 else { fr = HttpFramer.Create(conn.Sock()); }
@@ -52,31 +52,35 @@ public partial class HttpClient {
     }
 
     private async int WriteTextRequest(PooledHttpConnection channel, string req) {
-        if (channel.tls != null) { return await channel.tls.SendAsync(req, req.Length); }
+        TlsStream? ts = channel.tls;
+        if (ts != null) { return await ts.SendAsync(req, req.Length); }
         return await channel.conn.SendAsync(req);
     }
 
     private async int WriteStringBytes(PooledHttpConnection channel, string data, int length) {
-        if (channel.tls != null) { return await channel.tls.SendAsync(data, length); }
+        TlsStream? ts = channel.tls;
+        if (ts != null) { return await ts.SendAsync(data, length); }
         return await channel.conn.SendBytesAsync(data, length);
     }
 
     private async int WriteRawBytes(PooledHttpConnection channel, byte[] data, int length) {
-        if (channel.tls != null) { return await channel.tls.SendBytesAsync(data, length); }
+        TlsStream? ts = channel.tls;
+        if (ts != null) { return await ts.SendBytesAsync(data, length); }
         return await channel.conn.SendBytesAsync(data, length);
     }
 
     // 流式读取响应头至 "\r\n\r\n"（上限 256 KiB）：内部使用 StringBuilder 与
     // 3 字节尾滑窗，避免 O(N^2) 拼接与全量重扫。返回 { headOnly, pending }，
     // 未读到完整头部时返回 null。
-    private async string[] ReadStreamingHeadAsync(PooledHttpConnection channel,
-            HttpDeadlineToken watch) {
+    private async string[]? ReadStreamingHeadAsync(PooledHttpConnection channel,
+            HttpDeadlineToken? watch) {
         StringBuilder sb = new StringBuilder();
         string tail = "";
         int hb = -1;
+        TlsStream? ts = channel.tls;
         while (hb < 0 && sb.Length < 262144) {
             string c;
-            if (channel.tls != null) { c = await channel.tls.RecvAsync(65536); }
+            if (ts != null) { c = await ts.RecvAsync(65536); }
             else { c = await channel.conn.RecvAsync(65536); }
             if (c.Length == 0) { break; }
             sb.Append(c);
@@ -105,11 +109,11 @@ public partial class HttpClient {
     // that is a stale pooled connection or a failed one-shot request.
     // The header cap is separate from the response body budget for every
     // buffered entry, including text requests with keep-alive disabled.
-    private async HttpResponse ReadFramedResponse(HttpFramer fr, string path,
-            string method, HttpDeadlineToken watch, bool binary) {
+    private async HttpResponse? ReadFramedResponse(HttpFramer fr, string path,
+            string method, HttpDeadlineToken? watch, bool binary) {
         HttpDeadline.Touch(watch, this.ReadBudget());
         int he = 0;
-        HttpResponse resp = null;
+        HttpResponse? resp = null;
         while (true) {
             if (!fr.TryReadHeadSync(65536, false, out he)) {
                 he = await fr.ReadHeadContinue(65536);
@@ -118,11 +122,12 @@ public partial class HttpClient {
             if (he < 0) {
                 throw new HttpRequestException("response header block exceeds 65536 bytes");
             }
-            resp = HttpResponse.ParseView(fr.HeadView(he));
-            if (resp.statusCode < 100) {
+            HttpResponse parsedResp = HttpResponse.ParseView(fr.HeadView(he));
+            resp = parsedResp;
+            if (parsedResp.statusCode < 100) {
                 throw new HttpRequestException("response framing malformed");
             }
-            if (resp.statusCode >= 200 || resp.statusCode == 101) {
+            if (parsedResp.statusCode >= 200 || parsedResp.statusCode == 101) {
                 if (this.jar != null) {
                     this.AbsorbCookiesView(path, fr.HeadView(he));
                 }
@@ -130,6 +135,7 @@ public partial class HttpClient {
             }
             fr.Consume(he);
         }
+        if (resp == null) { return null; }
         int limit = this.ResponseLimit();
         if (HttpClient.ResponseHasNoBody(resp, method)) {
             fr.Consume(he);
@@ -198,25 +204,33 @@ public partial class HttpClient {
         }
     }
 
-    private void FailMissingResponse(HttpDeadlineToken watch) {
+    private void FailMissingResponse(HttpDeadlineToken? watch) {
         if (HttpDeadline.Expired(watch)) { this.FailTimeout(); }
         throw new HttpRequestException("connection closed before a response arrived");
     }
 
     private async HttpResponse RequestUnpooledAsync(string method, string path, string body, bool json = false) {
         string req = this.BuildRequest(method, path, body, true, json);
-        PooledHttpConnection channel = await this.OpenChannel(true);
-        if (channel == null) { this.FailConnect(); }
-        HttpDeadlineToken watch = null;
+        PooledHttpConnection? channel = await this.OpenChannel(true);
+        if (channel == null) {
+            this.FailConnect();
+            throw new HttpRequestException("connect failed");
+        }
+        HttpDeadlineToken? watch = null;
         try {
             watch = HttpDeadline.Arm(channel.conn.Sock(), this.WriteBudget(), this.TotalBudget());
             int sent = await this.WriteTextRequest(channel, req);
             if (sent != req.Length) {
                 throw new HttpRequestException("request write failed");
             }
-            HttpResponse resp = await this.ReadFramedResponse(channel.framer, path,
+            HttpFramer? fr = channel.framer;
+            if (fr == null) { throw new HttpRequestException("missing response framer"); }
+            HttpResponse? resp = await this.ReadFramedResponse(fr, path,
                 method, watch, false);
-            if (resp == null) { this.FailMissingResponse(watch); }
+            if (resp == null) {
+                this.FailMissingResponse(watch);
+                throw new HttpRequestException("missing response");
+            }
             return resp;
         } finally {
             HttpDeadline.Disarm(watch);

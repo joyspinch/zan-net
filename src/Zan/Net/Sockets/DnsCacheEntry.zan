@@ -6,12 +6,14 @@ internal class DnsCacheEntry {
     public int count;
     public long expiryMs;
     // 用相邻键串联写入顺序，避免条目互相持有形成 ARC 环。
-    internal string previousKey;
-    internal string nextKey;
+    internal string? previousKey;
+    internal string? nextKey;
 
     public DnsCacheEntry(byte[] rec, int cnt, long exp) {
         this.records = rec;
         this.count = cnt;
         this.expiryMs = exp;
+        this.previousKey = null;
+        this.nextKey = null;
     }
 }

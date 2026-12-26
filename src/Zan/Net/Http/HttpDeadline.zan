@@ -17,13 +17,13 @@ public class HttpDeadline {
 
     // 注册一个连接并返回带 generation 的 token；
     // 截止时间被禁用（timeoutMs <= 0）时返回 null。
-    public static HttpDeadlineToken Arm(nint sock, int timeoutMs) {
+    public static HttpDeadlineToken? Arm(nint sock, int timeoutMs) {
         return HttpDeadline.Arm(sock, timeoutMs, 0);
     }
 
     // 注册阶段 deadline，并可附带从 Arm 时刻起的 total budget。
     // totalMs <= 0 表示不设总预算。
-    public static HttpDeadlineToken Arm(nint sock, int timeoutMs, int totalMs) {
+    public static HttpDeadlineToken? Arm(nint sock, int timeoutMs, int totalMs) {
         if (timeoutMs <= 0 && totalMs <= 0) { return null; }
         List<HttpDeadlineSlot> s = HttpDeadline.slots;
         if (s == null) { return null; }
@@ -76,9 +76,9 @@ public class HttpDeadline {
 
     // 为 token 重启阶段窗口。阶段预算为非正值时仍保留
     // total deadline；不能因为关闭某一阶段而把总截止时间一并关闭。
-    public static void Touch(HttpDeadlineToken token, int timeoutMs) {
+    public static void Touch(HttpDeadlineToken? token, int timeoutMs) {
         if (token == null || token.disarmed) { return; }
-        HttpDeadlineSlot fast = token.slotRef;
+        HttpDeadlineSlot? fast = token.slotRef;
         if (fast != null) {
             long expectedGen = (((long)token.generation) << 1) | (long)1;
             if (fast.stateGen.Load() != expectedGen) { return; }
@@ -153,9 +153,9 @@ public class HttpDeadline {
 
     // 当扫描器已对 token 执行挂断时返回 true。
     // 必须在 Disarm 前查询。
-    public static bool Expired(HttpDeadlineToken token) {
+    public static bool Expired(HttpDeadlineToken? token) {
         if (token == null || token.disarmed) { return false; }
-        HttpDeadlineSlot fast = token.slotRef;
+        HttpDeadlineSlot? fast = token.slotRef;
         if (fast != null) {
             long expectedGen = (((long)token.generation) << 1) | (long)1;
             return fast.stateGen.Load() == expectedGen && fast.firedFlag.Load() != 0;
@@ -171,9 +171,9 @@ public class HttpDeadline {
     }
 
     // 暂停连接级 token 而不回收槽位（供 keep-alive 连接跨请求复用，仅锁单槽无全局竞争）。
-    public static void Pause(HttpDeadlineToken token) {
+    public static void Pause(HttpDeadlineToken? token) {
         if (token == null || token.disarmed) { return; }
-        HttpDeadlineSlot slot = token.slotRef;
+        HttpDeadlineSlot? slot = token.slotRef;
         if (slot != null) {
             bool decremented = false;
             lock (slot) {
@@ -209,7 +209,7 @@ public class HttpDeadline {
     }
 
     // 重新武装已暂停的连接级 token（仅锁单槽）；若不可复用则回退到 Arm。
-    public static HttpDeadlineToken Rearm(HttpDeadlineToken token, nint sock, int timeoutMs, int totalMs) {
+    public static HttpDeadlineToken? Rearm(HttpDeadlineToken? token, nint sock, int timeoutMs, int totalMs) {
         if (timeoutMs <= 0 && totalMs <= 0) {
             if (token != null) { HttpDeadline.Pause(token); }
             return null;
@@ -217,7 +217,7 @@ public class HttpDeadline {
         if (token == null || token.disarmed) {
             return HttpDeadline.Arm(sock, timeoutMs, totalMs);
         }
-        HttpDeadlineSlot slot = token.slotRef;
+        HttpDeadlineSlot? slot = token.slotRef;
         if (slot != null) {
             bool rearmed = false;
             lock (slot) {
@@ -263,7 +263,7 @@ public class HttpDeadline {
     }
 
     // 连接结束时释放 token；重复释放安全，旧 token 不能释放新连接。
-    public static void Disarm(HttpDeadlineToken token) {
+    public static void Disarm(HttpDeadlineToken? token) {
         if (token == null) { return; }
         List<HttpDeadlineSlot> s = HttpDeadline.slots;
         if (s == null) { return; }
@@ -305,7 +305,7 @@ public class HttpDeadline {
     public static bool SweepOnce() {
         List<HttpDeadlineSlot> s = HttpDeadline.slots;
         if (s == null) { return false; }
-        List<nint> expired = null;
+        List<nint>? expired = null;
         bool hasActive = false;
         lock (s) {
             nowMs = Stopwatch.GetMilliseconds();

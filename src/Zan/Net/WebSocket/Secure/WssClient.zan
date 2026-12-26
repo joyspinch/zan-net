@@ -10,19 +10,22 @@ namespace Zan.Net.WebSocket.Secure;
 // 基于 TLS 的 RFC 6455 WebSocket 客户端，客户端帧带掩码。
 public class WssClient : IDisposable {
 
-    private TcpClient conn;
-    private TlsContext context;
-    private TlsStream stream;
+    private TcpClient? conn;
+    private TlsContext? context;
+    private TlsStream? stream;
     private string host;
     private string path;
     // 握手与帧共用一个带显式长度的累积缓冲（WsReader）。
     // 此前用字符串拼接攒帧：帧负载里的 NUL 会让按 strlen 计长
     // 的帧长判断与切片全部错位。
-    private WsReader reader;
+    private WsReader? reader;
     private WsClientSession session;
 
     // 构造未连接客户端；经 ConnectAsync 使用。
     public WssClient() {
+        this.conn = null;
+        this.context = null;
+        this.stream = null;
         this.host = "";
         this.path = "/";
         this.reader = null;
@@ -40,20 +43,25 @@ public class WssClient : IDisposable {
     // An explicitly configured context is owned by this connection, including
     // failures before TLS starts. Public connections always use system trust.
     internal static async WssClient ConnectContextAsync(string host, int port, string path,
-            TlsContext context) {
+            TlsContext? context) {
         WssClient client = new WssClient();
-        client.context = context;
+        TlsContext? ctx = context;
+        client.context = ctx;
         client.host = host;
         client.path = path;
         if (!WsHandshake.SafeRequestPart(host, false)
             || !WsHandshake.SafeRequestPart(path, false)) { client.CloseNow(); return client; }
-        client.conn = await TcpClient.ConnectAsync(host, port);
-        if (client.conn == null) { client.CloseNow(); return client; }
-        if (client.context == null) { client.context = TlsContext.CreateClient(); }
-        if (client.context == null) { client.CloseNow(); return client; }
-        client.stream = await TlsStream.ConnectAsync(client.context,
-                                                      client.conn.Sock(), host);
-        if (client.stream == null) {
+        TcpClient? tcp = await TcpClient.ConnectAsync(host, port);
+        client.conn = tcp;
+        if (tcp == null) { client.CloseNow(); return client; }
+        if (ctx == null) {
+            ctx = TlsContext.CreateClient();
+            client.context = ctx;
+        }
+        if (ctx == null) { client.CloseNow(); return client; }
+        TlsStream? st = await TlsStream.ConnectAsync(ctx, tcp.Sock(), host);
+        client.stream = st;
+        if (st == null) {
             client.CloseNow(); return client;
         }
 
@@ -69,22 +77,23 @@ public class WssClient : IDisposable {
             + "Connection: Upgrade\r\n"
             + "Sec-WebSocket-Key: " + key + "\r\n"
             + "Sec-WebSocket-Version: 13\r\n\r\n";
-        int sent = await client.stream.SendAsync(request, request.Length);
+        int sent = await st.SendAsync(request, request.Length);
         if (sent <= 0) { client.CloseNow(); return client; }
 
         // 响应头可能被 TLS 记录边界拆开；头之后的字节已是帧
         // （可能含 NUL）。全部落进 reader 的显式长度缓冲。握手接收
         // 受 30 秒空闲窗口约束，与明文 ws 客户端一致。
-        client.reader = WsReader.WrapTls(client.stream);
-        HttpDeadlineToken watch = HttpDeadline.Arm(client.conn.Sock(), 30000);
+        WsReader rdr = WsReader.WrapTls(st);
+        client.reader = rdr;
+        HttpDeadlineToken? watch = HttpDeadline.Arm(tcp.Sock(), 30000);
         int headerEnd = -1;
         while (headerEnd < 0) {
-            if (!WsHandshake.HeaderWithinLimit(-1, client.reader.Buffered())) {
+            if (!WsHandshake.HeaderWithinLimit(-1, rdr.Buffered())) {
                 HttpDeadline.Disarm(watch);
                 client.CloseNow();
                 return client;
             }
-            int n = await client.reader.FillMore();
+            int n = await rdr.FillMore();
             if (n == 0) {
                 HttpDeadline.Disarm(watch);
                 client.CloseNow();
@@ -95,15 +104,15 @@ public class WssClient : IDisposable {
                 client.CloseNow();
                 return client;
             }
-            headerEnd = client.reader.FindHeaderEnd();
-            if (!WsHandshake.HeaderWithinLimit(headerEnd, client.reader.Buffered())) {
+            headerEnd = rdr.FindHeaderEnd();
+            if (!WsHandshake.HeaderWithinLimit(headerEnd, rdr.Buffered())) {
                 HttpDeadline.Disarm(watch);
                 client.CloseNow();
                 return client;
             }
         }
         HttpDeadline.Disarm(watch);
-        string head = client.reader.Slice(headerEnd);
+        string head = rdr.Slice(headerEnd);
         string acceptSource = key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
         string expectedAccept = Base64.Encode(
             Sha1.Hash(acceptSource, acceptSource.Length), 20);
@@ -111,8 +120,8 @@ public class WssClient : IDisposable {
             client.CloseNow();
             return client;
         }
-        client.reader.Consume(headerEnd + 4);
-        client.session.Open(client.conn, client.stream, client.context, client.reader);
+        rdr.Consume(headerEnd + 4);
+        client.session.Open(tcp, st, ctx, rdr);
         client.conn = null;
         client.reader = null;
         client.stream = null;
@@ -162,7 +171,7 @@ public class WssClient : IDisposable {
 
     // 挂起直到下一个文本/二进制消息。返回未截断的原生 byte[]，
     // 彻底消除二进制消息中 NUL 字符被字符串截断的隐患；Close 或断开返回 null。
-    public async byte[] RecvBinary() {
+    public async byte[]? RecvBinary() {
         return await this.session.RecvBinary(0);
     }
 
@@ -176,9 +185,12 @@ public class WssClient : IDisposable {
     // 立即断开并释放全部句柄（TLS 流、连接、上下文、reader）。
     public void CloseNow() {
         this.session.CloseNow();
-        if (this.stream != null) { this.stream.Close(); this.stream = null; }
-        if (this.conn != null) { this.conn.Close(); this.conn = null; }
-        if (this.context != null) { this.context.Free(); this.context = null; }
+        TlsStream? st = this.stream;
+        if (st != null) { st.Close(); this.stream = null; }
+        TcpClient? c = this.conn;
+        if (c != null) { c.Close(); this.conn = null; }
+        TlsContext? ctx = this.context;
+        if (ctx != null) { ctx.Free(); this.context = null; }
         this.reader = null;
     }
 

@@ -6,21 +6,21 @@ namespace Zan.Net.Http;
 // HTTP 请求的表示与解析器。
 // 从 TCP 数据解析原始 HTTP/1.1 请求。
 public class HttpRequest {
-    public string method;
-    public string path;
-    public string version;
-    public string body;
-    public string rawHeaders;
-    public string queryString;
-    public string host;
-    public string contentType;
+    public string method = "";
+    public string path = "";
+    public string version = "HTTP/1.1";
+    public string body = "";
+    public string rawHeaders = "";
+    public string queryString = "";
+    public string host = "";
+    public string contentType = "";
     // 解析时顺带捕获的两个请求级头部。头部块的每次按名查找都要重扫
     // 一遍整块字节，而这两个头部是服务器每个请求都要问的（认证：
     // Authorization / 会话 cookie），所以和 host/contentType 一样在
     // 唯一的那次扫描里就取出来，GetHeader 直接命中。
-    public string authorization;
-    public string cookie;
-    public string userAgent;
+    public string authorization = "";
+    public string cookie = "";
+    public string userAgent = "";
     public int contentLength;
     public bool keepAlive;
     // 正文的真实字节数。字符串以 NUL 结尾，body.Length 只数到第一个
@@ -44,10 +44,10 @@ public class HttpRequest {
     // Set only when the HTTP/2 transport is asked to measure the stream.
     public long StreamHeadersUs;
     public long StreamReadyUs;
-    public HttpStreamCompletion StreamCompletion;
+    public HttpStreamCompletion? StreamCompletion = null;
 
     // 零拷贝视图支持：原始报文及路径/查询切片偏移与长度
-    public string raw;
+    public string raw = "";
     public int pathOffset;
     public int pathLength;
     public int queryOffset;

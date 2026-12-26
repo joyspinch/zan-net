@@ -9,10 +9,10 @@ public class WsAssembler {
     public int dataLen;
     public int maxLen;
     // 双倍增量的累积缓冲（显式长度/容量），交付时才转换为 string。
-    public byte[] dataBuf;
+    public byte[]? dataBuf;
     public int bufCap;
     private const int RetainBytes = 65536;
-    private string message;
+    private string? message;
     private bool finished;
 
     // 内部构造：状态复位，消息上限由调用方给定；经 WebSocketClient
@@ -23,6 +23,7 @@ public class WsAssembler {
         this.maxLen = maxLen;
         this.dataBuf = null;
         this.bufCap = 0;
+        this.message = null;
     }
 
     // 喂入一个已解码的完整数据帧（控制帧不进这里）。
@@ -40,7 +41,7 @@ public class WsAssembler {
         if (count < 0) { return -1; }
         int limit = Math.Min(this.maxLen, int.MaxValue - 1);
         if (this.dataLen > limit || count > limit - this.dataLen) { return -2; }
-        byte[] bytes = frame.payloadBytes;
+        byte[]? bytes = frame.payloadBytes;
         if (bytes != null) {
             int offset = frame.payloadOffset;
             if (offset < 0 || offset > bytes.Length || count > bytes.Length - offset) { return -1; }
@@ -55,18 +56,20 @@ public class WsAssembler {
             this.message = frame.payload;
         } else if (count > 0) {
             this.message = null;
-            if (newLen > this.bufCap) {
+            byte[]? db = this.dataBuf;
+            if (newLen > this.bufCap || db == null) {
                 int cap = this.bufCap > 0 ? this.bufCap : Math.Min(1024, limit);
                 while (cap < newLen) { cap = cap > limit / 2 ? limit : cap * 2; }
                 byte[] nb = new byte[cap + 1];
-                if (this.dataLen > 0) { Buffer.BlockCopy(this.dataBuf, 0, nb, 0, this.dataLen); }
+                if (this.dataLen > 0 && db != null) { Buffer.BlockCopy(db, 0, nb, 0, this.dataLen); }
                 this.dataBuf = nb;
+                db = nb;
                 this.bufCap = cap;
             }
             if (bytes != null) {
-                Buffer.BlockCopy(bytes, frame.payloadOffset, this.dataBuf, this.dataLen, count);
+                Buffer.BlockCopy(bytes, frame.payloadOffset, db, this.dataLen, count);
             } else {
-                Buffer.CopyString(frame.payload, 0, this.dataBuf, this.dataLen, count);
+                Buffer.CopyString(frame.payload, 0, db, this.dataLen, count);
             }
         }
         if (first) { this.opcode = frame.opcode; }
@@ -76,10 +79,12 @@ public class WsAssembler {
     }
 
     private string MessageText() {
-        if (this.message == null) {
-            this.message = this.dataLen > 0 ? this.dataBuf.ToStr(0, this.dataLen) : "";
-        }
-        return this.message;
+        string? msg = this.message;
+        if (msg != null) { return msg; }
+        byte[]? db = this.dataBuf;
+        string built = (this.dataLen > 0 && db != null) ? db.ToStr(0, this.dataLen) : "";
+        this.message = built;
+        return built;
     }
 
     public bool ValidComplete() {
@@ -107,8 +112,10 @@ public class WsAssembler {
         int dl = this.dataLen;
         byte[] b = new byte[dl + 1];
         if (dl > 0) {
-            if (this.message != null) { Buffer.CopyString(this.message, 0, b, 0, dl); }
-            else { Buffer.BlockCopy(this.dataBuf, 0, b, 0, dl); }
+            string? msg = this.message;
+            byte[]? db = this.dataBuf;
+            if (msg != null) { Buffer.CopyString(msg, 0, b, 0, dl); }
+            else if (db != null) { Buffer.BlockCopy(db, 0, b, 0, dl); }
         }
         this.Reset();
         return b;

@@ -33,7 +33,7 @@ public partial class HttpClient {
     }
 
     // Copy both on input and output; external mutation cannot alter idle-pool policy.
-    private static ExternalCallPolicy CopyCallPolicy(ExternalCallPolicy source) {
+    private static ExternalCallPolicy? CopyCallPolicy(ExternalCallPolicy? source) {
         if (source == null) { return null; }
         ExternalCallPolicy copy = ExternalCallPolicy.Default()
             .ConnectTimeout(source.ConnectTimeoutMs()).WriteTimeout(source.WriteTimeoutMs())
@@ -56,12 +56,12 @@ public partial class HttpClient {
 
     // Must enforce maxDecodedBytes DURING decoding, before excess allocation or
     // output. Return null/throw on exhaustion. Every encoding layer gets a budget.
-    public HttpClient SetBoundedContentDecoder(HttpBoundedContentDecoder fn) {
+    public HttpClient SetBoundedContentDecoder(HttpBoundedContentDecoder? fn) {
         this.boundedContentDecoder = fn;
         return this;
     }
 
-    public static void SetDefaultBoundedContentDecoder(HttpBoundedContentDecoder fn) {
+    public static void SetDefaultBoundedContentDecoder(HttpBoundedContentDecoder? fn) {
         HttpClient.defaultBoundedContentDecoder = fn;
     }
 
@@ -135,14 +135,15 @@ public partial class HttpClient {
         // 没有正文就没有可解码的东西（HEAD 响应、空正文 200 都属这类）。
         // 压缩负载首字节可能为 0x00，须以真实字节计数 bodyBytesLen 为准而非 strlen(resp.body)。
         bool wasBinary = resp.IsBinary();
+        byte[]? bBytes = resp.bodyBytes;
         int encodedLength = resp.bodyBytesLen > 0
             ? resp.bodyBytesLen
             : (resp.body != null ? resp.body.Length : 0);
-        if (encodedLength == 0 || (wasBinary ? resp.bodyBytes == null : resp.body == null)) {
+        if (encodedLength == 0 || (wasBinary ? bBytes == null : resp.body == null)) {
             if (!wasBinary) { resp.bodyBytesLen = 0; }
             return resp;
         }
-        HttpBoundedContentDecoder decoder = this.boundedContentDecoder;
+        HttpBoundedContentDecoder? decoder = this.boundedContentDecoder;
         if (decoder == null) {
             decoder = HttpClient.defaultBoundedContentDecoder;
         }
@@ -152,19 +153,22 @@ public partial class HttpClient {
         }
         int limit = this.ResponseLimit();
         if (encodedLength < 0 || encodedLength > limit
-            || (wasBinary && (resp.bodyBytes == null || encodedLength > resp.bodyBytes.Length))) {
+            || (wasBinary && (bBytes == null || encodedLength > bBytes.Length))) {
             throw new HttpRequestException("encoded response body exceeds budget or has invalid length");
         }
         byte[] cur = new byte[encodedLength];
         if (wasBinary) {
-            Buffer.BlockCopy(resp.bodyBytes, 0, cur, 0, encodedLength);
+            if (bBytes == null) {
+                throw new HttpRequestException("missing binary response body");
+            }
+            Buffer.BlockCopy(bBytes, 0, cur, 0, encodedLength);
         } else {
             Buffer.CopyString(resp.body, 0, cur, 0, encodedLength);
         }
         for (int i = codings.Count - 1; i >= 0; i = i - 1) {
             string coding = codings[i];
             if (coding == "identity") { continue; }
-            byte[] decoded = decoder(coding, cur, limit);
+            byte[]? decoded = decoder(coding, cur, limit);
             if (decoded == null || decoded.Length > limit) {
                 throw new HttpRequestException("failed to decode or over-budget "
                     + coding + " response decode");
@@ -187,10 +191,11 @@ public partial class HttpClient {
     // 探针非空时上报一次进度；装探针的调用点在发送循环里，成本只有
     // 一次空判 + 一次委托调用。对 >2GB 上传安全钳制在 32 位上限，防溢出。
     private void UploadTick(long sentBytes, long totalBytes) {
-        if (this.uploadProbe != null) {
+        HttpUploadProgressFn? up = this.uploadProbe;
+        if (up != null) {
             int sent = sentBytes > 2147483647 ? 2147483647 : (int)sentBytes;
             int total = totalBytes > 2147483647 ? 2147483647 : (int)totalBytes;
-            this.uploadProbe(sent, total);
+            up(sent, total);
         }
     }
 
@@ -206,8 +211,9 @@ public partial class HttpClient {
 
     // 探针是否要求收工（没装探针时恒为 false）。
     private bool CancelRequested() {
-        if (this.cancelProbe == null) { return false; }
-        return this.cancelProbe();
+        HttpCancelFn? cp = this.cancelProbe;
+        if (cp == null) { return false; }
+        return cp();
     }
 
     // 固定一个受信任的服务器公钥：其 DER SubjectPublicKeyInfo 的
@@ -222,8 +228,12 @@ public partial class HttpClient {
             if (spkiSha256Base64 == null || spkiSha256Base64.Length == 0) {
                 throw new ArgumentException("TLS public key pin must not be empty");
             }
-            if (this.tlsPins == null) { this.tlsPins = new List<string>(); }
-            this.tlsPins.Add(spkiSha256Base64);
+            List<string>? pins = this.tlsPins;
+            if (pins == null) {
+                pins = new List<string>();
+                this.tlsPins = pins;
+            }
+            pins.Add(spkiSha256Base64);
             this.pinningEnabled = true;
             this.useTls = true;
             return this;
@@ -247,9 +257,10 @@ public partial class HttpClient {
     // 将已配置的固定值复制到新建的客户端上下文上并
     // 启用强制。当固定被禁用或未配置时不执行任何操作。
     private void ApplyPinning(TlsContext ctx) {
-        if (!this.pinningEnabled || this.tlsPins == null) { return; }
-        for (int i = 0; i < this.tlsPins.Count; i = i + 1) {
-            ctx.AddPin(this.tlsPins[i]);
+        List<string>? pins = this.tlsPins;
+        if (!this.pinningEnabled || pins == null) { return; }
+        for (int i = 0; i < pins.Count; i = i + 1) {
+            ctx.AddPin(pins[i]);
         }
         ctx.RequirePinning(true);
     }

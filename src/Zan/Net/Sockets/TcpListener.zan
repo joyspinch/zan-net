@@ -19,8 +19,8 @@ public class TcpListener : IDisposable {
     private object sync;
     private bool stopped;
     private int activeAccepts;
-    private CancellationTokenSource acceptCancellation;
-    private List<Gate> stopWaiters;
+    private CancellationTokenSource? acceptCancellation;
+    private List<Gate>? stopWaiters;
 
     public TcpListener(string host, int port) {
         Socket.Initialize();
@@ -110,9 +110,10 @@ public class TcpListener : IDisposable {
     }
 
     private void NotifyStopWaitersLocked() {
-        if (this.stopWaiters == null) { return; }
-        for (int i = 0; i < this.stopWaiters.Count; i = i + 1) {
-            this.stopWaiters[i].Signal();
+        List<Gate>? waiters = this.stopWaiters;
+        if (waiters == null) { return; }
+        for (int i = 0; i < waiters.Count; i = i + 1) {
+            waiters[i].Signal();
         }
     }
 
@@ -148,7 +149,8 @@ public class TcpListener : IDisposable {
         nint listener = this.BeginAccept();
         if (listener < 0) { return -1; }
         try {
-            nint client = await Socket.AcceptAsync(listener, this.acceptCancellation.Token);
+            CancellationTokenSource? cts = this.acceptCancellation;
+            nint client = await Socket.AcceptAsync(listener, cts != null ? cts.Token : null);
             return this.CompleteAccept(client, true);
         } finally {
             this.EndAccept();
@@ -156,7 +158,7 @@ public class TcpListener : IDisposable {
     }
 
     // 等待连接并返回非阻塞 TcpClient。取消/失败返回 null。
-    public async TcpClient AcceptTcpClientAsync() {
+    public async TcpClient? AcceptTcpClientAsync() {
         nint client = await this.AcceptAsync();
         if (client < 0) { return null; }
         return TcpClient.FromSocket(client);
@@ -188,7 +190,8 @@ public class TcpListener : IDisposable {
         lock (this.sync) {
             this.stopped = true;
             this.running = false;
-            if (this.acceptCancellation != null) { this.acceptCancellation.Cancel(); }
+            CancellationTokenSource? cts = this.acceptCancellation;
+            if (cts != null) { cts.Cancel(); }
             if (this.sock >= 0) { Socket.CancelPendingIo(this.sock); }
             if (this.activeAccepts == 0) { this.FinishStopOwned(); }
         }
@@ -200,8 +203,9 @@ public class TcpListener : IDisposable {
             this.sock = -1;
         }
         this.boundPort = 0;
-        if (this.acceptCancellation != null) {
-            this.acceptCancellation.Dispose();
+        CancellationTokenSource? cts = this.acceptCancellation;
+        if (cts != null) {
+            cts.Dispose();
             this.acceptCancellation = null;
         }
     }
@@ -210,25 +214,35 @@ public class TcpListener : IDisposable {
     // 请求停止并等挂起的 accept 清理完成、fd 已释放。
     public async void StopAsync() {
         this.Stop();
-        Gate waitGate = null;
+        Gate? waitGate = null;
         try {
             while (true) {
+                Gate activeGate;
                 lock (this.sync) {
                     if (this.activeAccepts == 0) { break; }
-                    if (waitGate == null) {
-                        waitGate = new Gate();
-                        if (this.stopWaiters == null) { this.stopWaiters = new List<Gate>(); }
-                        this.stopWaiters.Add(waitGate);
+                    Gate? cur = waitGate;
+                    if (cur == null) {
+                        cur = new Gate();
+                        waitGate = cur;
+                        List<Gate>? waiters = this.stopWaiters;
+                        if (waiters == null) {
+                            waiters = new List<Gate>();
+                            this.stopWaiters = waiters;
+                        }
+                        waiters.Add(cur);
                     }
+                    activeGate = cur;
                 }
-                bool _w = await waitGate.Wait(60000);
+                bool _w = await activeGate.Wait(60000);
             }
         } finally {
-            if (waitGate != null) {
+            Gate? wg = waitGate;
+            if (wg != null) {
                 lock (this.sync) {
-                    if (this.stopWaiters != null) { this.stopWaiters.Remove(waitGate); }
+                    List<Gate>? waiters = this.stopWaiters;
+                    if (waiters != null) { waiters.Remove(wg); }
                 }
-                waitGate.Close();
+                wg.Close();
             }
         }
     }

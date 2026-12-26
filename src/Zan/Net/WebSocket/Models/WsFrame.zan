@@ -7,7 +7,7 @@ namespace Zan.Net.WebSocket;
 public class WsFrame {
     public int opcode;
     public string payload;
-    public byte[] payloadBytes;
+    public byte[]? payloadBytes;
     public int payloadOffset;
     public int payloadLen;
     public bool fin;
@@ -93,8 +93,9 @@ public class WsFrame {
 
     private void WritePayload(byte[] buf, int offset) {
         if (this.payloadLen <= 0) { return; }
-        if (this.payloadBytes != null) {
-            Buffer.BlockCopy(this.payloadBytes, this.payloadOffset, buf, offset, this.payloadLen);
+        byte[]? pb = this.payloadBytes;
+        if (pb != null) {
+            Buffer.BlockCopy(pb, this.payloadOffset, buf, offset, this.payloadLen);
         } else {
             Buffer.CopyString(this.payload, 0, buf, offset, this.payloadLen);
         }
@@ -155,8 +156,8 @@ public class WsFrame {
     }
 
     // 复用调用方缓冲区原地编码并掩码载荷，免 WsFrame 与每次 byte[] 分配。
-    internal static byte[] EncodeMaskedInto(int opcode, string payload, byte[] payloadBytes, int payloadOff,
-                                            int payloadLen, byte[] keyBuf, int keyOff, byte[] scratch, out int outLen) {
+    internal static byte[] EncodeMaskedInto(int opcode, string? payload, byte[]? payloadBytes, int payloadOff,
+                                            int payloadLen, byte[] keyBuf, int keyOff, byte[]? scratch, out int outLen) {
         int headerBase = WsFrame.HeaderLen(payloadLen);
         int total = headerBase + 4 + payloadLen;
         byte[] buf = (scratch != null && scratch.Length >= total + 1) ? scratch : new byte[total + 1];
@@ -191,7 +192,7 @@ public class WsFrame {
         if (payloadLen > 0) {
             if (payloadBytes != null) {
                 Buffer.BlockCopy(payloadBytes, payloadOff, buf, pos, payloadLen);
-            } else {
+            } else if (payload != null) {
                 Buffer.CopyString(payload, 0, buf, pos, payloadLen);
             }
             WsFrame.XorMask(buf, pos, payloadLen,
@@ -400,17 +401,18 @@ public class WsFrame {
 
     public bool IsValidControlPayload() {
         if (this.opcode != WsOpcode.Close) { return true; }
-        if (this.payloadBytes != null) {
+        byte[]? pb = this.payloadBytes;
+        if (pb != null) {
             if (this.payloadOffset < 0 || this.payloadLen < 0
-                || this.payloadOffset > this.payloadBytes.Length - this.payloadLen) {
+                || this.payloadOffset > pb.Length - this.payloadLen) {
                 return false;
             }
             if (this.payloadOffset == 0) {
-                return WsHandshake.IsValidClosePayload(this.payloadBytes, this.payloadLen);
+                return WsHandshake.IsValidClosePayload(pb, this.payloadLen);
             }
             byte[] slice = new byte[this.payloadLen];
             if (this.payloadLen > 0) {
-                Buffer.BlockCopy(this.payloadBytes, this.payloadOffset, slice, 0, this.payloadLen);
+                Buffer.BlockCopy(pb, this.payloadOffset, slice, 0, this.payloadLen);
             }
             return WsHandshake.IsValidClosePayload(slice, this.payloadLen);
         }

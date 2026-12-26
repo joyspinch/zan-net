@@ -10,7 +10,7 @@ public class Http2Frame {
     public int type;
     public int flags;
     public int streamId;
-    public byte[] payload;
+    public byte[]? payload;
 
     public Http2Frame() {
         this.length = 0;
@@ -82,7 +82,7 @@ public class Http2Frame {
     }
 
     // 从字节数组指定偏移解码 9 字节固定帧头。
-    public static Http2Frame DecodeHeader(byte[] buf, int offset) {
+    public static Http2Frame? DecodeHeader(byte[] buf, int offset) {
         Http2Frame f = new Http2Frame();
         if (!Http2Frame.DecodeHeaderInto(buf, offset, f)) { return null; }
         return f;

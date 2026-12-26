@@ -303,9 +303,9 @@ public class CookieJar {
         Span<byte> hSpan = h.Length > 0 ? new Span<byte>((nint)h, h.Length) : new Span<byte>(0, 0);
         Span<byte> pSpan = new Span<byte>((nint)pSrc, pLen);
 
-        Cookie[] hit = null;
+        Cookie[] hit = new Cookie[0];
         int hc = 0;
-        Cookie firstHit = null;
+        Cookie? firstHit = null;
         for (int i = 0; i < n; i = i + 1) {
             Cookie c = this.items[i];
             if (c.secure && !secureChannel) { continue; }
@@ -314,7 +314,7 @@ public class CookieJar {
             if (firstHit == null) {
                 firstHit = c;
             } else {
-                if (hit == null) {
+                if (hit.Length == 0) {
                     hit = new Cookie[n];
                     hit[0] = firstHit;
                     hc = 1;
@@ -324,7 +324,7 @@ public class CookieJar {
             }
         }
         if (firstHit == null) { return ""; }
-        if (hit == null) {
+        if (hit.Length == 0) {
             string cn = firstHit.name;
             string cv = firstHit.Value();
             int total1 = cn.Length + 1 + cv.Length;
@@ -380,8 +380,9 @@ public class CookieJar {
 
     public void AbsorbHeadView(string host, string requestPath, StringView head) {
         if (head.ptr == (nint)0 || head.length <= 0) { return; }
-        string hLower = null;
-        string defPath = null;
+        string hLower = "";
+        string defPath = "";
+        bool parsedHost = false;
         int pos = 0;
         int len = head.length;
         Span<byte> hb = new Span<byte>(head.ptr, len);
@@ -394,9 +395,10 @@ public class CookieJar {
             if (lineLen == 0) { return; }
             if (lineLen > 11 && (hb[pos + 10] & 255) == 58
                     && CookieJar.EqLowerSlice(hb, pos, 10, "set-cookie")) {
-                if (hLower == null) {
+                if (!parsedHost) {
                     hLower = CookieJar.ToLowerFast(host);
                     defPath = CookieJar.DefaultPath(requestPath);
+                    parsedHost = true;
                 }
                 int vs = pos + 11;
                 int ve = stop;

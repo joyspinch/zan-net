@@ -8,7 +8,7 @@ public class HttpResponse : IDisposable {
     public string statusText;
     public string body;
     // 二进制正文（与 body 二选一）。
-    public byte[] bodyBytes;
+    public byte[]? bodyBytes;
     public int bodyBytesLen;
     public string contentType;
     public List<string> headers;
@@ -16,7 +16,7 @@ public class HttpResponse : IDisposable {
     public int framingLength;
     public bool framingHasLength;
     public bool framingChunked;
-    public HttpChunkSource chunkSource;
+    public HttpChunkSource? chunkSource;
     public bool contentDecoded;
     public string contentEncoding;
 
@@ -328,10 +328,7 @@ public class HttpResponse : IDisposable {
     }
 
     public void Dispose() {
-        if (this.headers != null) {
-            this.headers.Clear();
-            this.headers = null;
-        }
+        this.headers.Clear();
         this.bodyBytes = null;
         this.bodyBytesLen = 0;
         this.chunkSource = null;
@@ -486,7 +483,7 @@ public class HttpResponse : IDisposable {
         return this;
     }
 
-    public HttpResponse SetChunked(HttpChunkSource source) {
+    public HttpResponse SetChunked(HttpChunkSource? source) {
         this.chunkSource = source;
         this.framingChunked = true;
         return this;

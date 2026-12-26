@@ -51,7 +51,7 @@ public class WsHandshake {
         if (key == null || key.Length != 24) { return false; }
         List<int> decodedLen = new List<int>();
         decodedLen.Add(0);
-        byte[] decoded = Base64.Decode(key, decodedLen);
+        byte[]? decoded = Base64.Decode(key, decodedLen);
         return decoded != null && decodedLen[0] == 16
             && Base64.Encode(decoded, 16) == key;
     }
@@ -84,7 +84,7 @@ public class WsHandshake {
     }
 
     // 校验客户端自定义握手头行：阻断空行请求拆分、非 tchar 头名、控制字符注入及核心握手/定界头覆盖。
-    public static bool ValidateCustomRequestHeaders(List<string> headers, List<string> outRequestedProtocols) {
+    public static bool ValidateCustomRequestHeaders(List<string>? headers, List<string> outRequestedProtocols) {
         if (headers == null) { return true; }
         for (int i = 0; i < headers.Count; i = i + 1) {
             string line = headers[i];
@@ -138,7 +138,7 @@ public class WsHandshake {
         return WsHandshake.ValidResponseWithProtocols(head, expectedAccept, null);
     }
 
-    public static bool ValidResponseWithProtocols(string head, string expectedAccept, List<string> requestedProtocols) {
+    public static bool ValidResponseWithProtocols(string head, string expectedAccept, List<string>? requestedProtocols) {
         if (head == null || expectedAccept == null) { return false; }
         int firstEnd = head.IndexOf("\r\n", 0);
         if (firstEnd < 12 || head.Substring(0, 12) != "HTTP/1.1 101") { return false; }

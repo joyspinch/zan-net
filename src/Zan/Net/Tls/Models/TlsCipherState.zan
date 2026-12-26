@@ -12,7 +12,7 @@ public class TlsCipherState {
     public byte[] nonceBuf;
     public byte[] seqBuf;
     public byte[] aadBuf;
-    public byte[] decBuf;
+    public byte[]? decBuf;
     public int lastContentType;
     private int iv0;
     private int iv1;
@@ -93,8 +93,9 @@ public class TlsCipherState {
         if (this.aadBuf != null && this.aadBuf.Length > 0) {
             Buffer.Fill(this.aadBuf, 0, this.aadBuf.Length, (byte)0);
         }
-        if (this.decBuf != null && this.decBuf.Length > 0) {
-            Buffer.Fill(this.decBuf, 0, this.decBuf.Length, (byte)0);
+        byte[]? db = this.decBuf;
+        if (db != null && db.Length > 0) {
+            Buffer.Fill(db, 0, db.Length, (byte)0);
         }
         this.iv0 = 0;
         this.iv1 = 0;
@@ -149,7 +150,7 @@ public class TlsCipherState {
     }
 
     // 加密明文负载并封装为完整 TLS 记录（含 5 字节记录头）。
-    public byte[] Encrypt(int contentType, byte[] data, int offset, int len) {
+    public byte[]? Encrypt(int contentType, byte[] data, int offset, int len) {
         if (data == null || offset < 0 || len < 0 || offset + len > data.Length) { return null; }
         int recLen = this.RecordLen(len);
         byte[] record = new byte[recLen];
@@ -159,12 +160,13 @@ public class TlsCipherState {
     }
 
     // 解密 TLS 记录密文负载，剥离认证标签与填充，产出原始明文与真实 ContentType。
-    public byte[] Decrypt(byte[] header, byte[] payload, int pOffset, int pLen, List<int> outContentType) {
+    public byte[]? Decrypt(byte[] header, byte[] payload, int pOffset, int pLen, List<int> outContentType) {
         int plainLen = this.DecryptIntoDecBuf(header, payload, pOffset, pLen, outContentType);
         if (plainLen < 0) { return null; }
         byte[] pt = new byte[plainLen];
-        if (plainLen > 0) {
-            Buffer.BlockCopy(this.decBuf, 0, pt, 0, plainLen);
+        byte[]? db = this.decBuf;
+        if (plainLen > 0 && db != null) {
+            Buffer.BlockCopy(db, 0, pt, 0, plainLen);
         }
         return pt;
     }
@@ -229,7 +231,7 @@ public class TlsCipherState {
             byte[] pt = new byte[len];
             if (len > 0 && data != null) { Buffer.BlockCopy(data, offset, pt, 0, len); }
             byte[] tag = new byte[16];
-            byte[] ct = AesGcm.Encrypt(this.key, 16, this.nonceBuf, this.aadBuf, 13, pt, len, tag);
+            byte[]? ct = AesGcm.Encrypt(this.key, 16, this.nonceBuf, this.aadBuf, 13, pt, len, tag);
             if (ct == null) { return -1; }
             if (len > 0) { Buffer.BlockCopy(ct, 0, outBuf, ctOff, len); }
             Buffer.BlockCopy(tag, 0, outBuf, tagOff, 16);
@@ -272,7 +274,7 @@ public class TlsCipherState {
             byte[] pt = new byte[len];
             if (len > 0 && data != null) { Buffer.CopyString(data, offset, pt, 0, len); }
             byte[] tag = new byte[16];
-            byte[] ct = AesGcm.Encrypt(this.key, 16, this.nonceBuf, this.aadBuf, 13, pt, len, tag);
+            byte[]? ct = AesGcm.Encrypt(this.key, 16, this.nonceBuf, this.aadBuf, 13, pt, len, tag);
             if (ct == null) { return -1; }
             if (len > 0) { Buffer.BlockCopy(ct, 0, outBuf, ctOff, len); }
             Buffer.BlockCopy(tag, 0, outBuf, tagOff, 16);
@@ -322,7 +324,7 @@ public class TlsCipherState {
             byte[] pt = new byte[len];
             if (len > 0 && dataPtr != 0) { Buffer.CopyView(dataView, pt, 0); }
             byte[] tag = new byte[16];
-            byte[] ct = AesGcm.Encrypt(this.key, 16, this.nonceBuf, this.aadBuf, 13, pt, len, tag);
+            byte[]? ct = AesGcm.Encrypt(this.key, 16, this.nonceBuf, this.aadBuf, 13, pt, len, tag);
             if (ct == null) { return -1; }
             if (len > 0) { Buffer.BlockCopy(ct, 0, outBuf, ctOff, len); }
             Buffer.BlockCopy(tag, 0, outBuf, tagOff, 16);
@@ -332,11 +334,12 @@ public class TlsCipherState {
         return totalRecLen;
     }
 
-    public byte[] DecryptTls12(byte[] header, byte[] payload, int pOffset, int pLen, List<int> outContentType) {
+    public byte[]? DecryptTls12(byte[] header, byte[] payload, int pOffset, int pLen, List<int> outContentType) {
         int plainLen = this.DecryptTls12IntoDecBuf(header, payload, pOffset, pLen, outContentType);
         if (plainLen < 0) { return null; }
         byte[] pt = new byte[plainLen];
-        if (plainLen > 0) { Buffer.BlockCopy(this.decBuf, 0, pt, 0, plainLen); }
+        byte[]? db = this.decBuf;
+        if (plainLen > 0 && db != null) { Buffer.BlockCopy(db, 0, pt, 0, plainLen); }
         return pt;
     }
 
@@ -372,7 +375,7 @@ public class TlsCipherState {
             byte[] tag = new byte[16];
             Buffer.BlockCopy(payload, tagOff, tag, 0, 16);
             List<int> ok = new List<int>(); ok.Add(0);
-            byte[] decSoftware = AesGcm.Decrypt(this.key, 16, this.nonceBuf, this.aadBuf, 13, ct, ctLen, tag, ok);
+            byte[]? decSoftware = AesGcm.Decrypt(this.key, 16, this.nonceBuf, this.aadBuf, 13, ct, ctLen, tag, ok);
             if (decSoftware == null || ok[0] != -1) { return -1; }
             if (ctLen > 0) { Buffer.BlockCopy(decSoftware, 0, outBuf, outOffset, ctLen); }
         }
@@ -385,10 +388,13 @@ public class TlsCipherState {
     public int DecryptTls12IntoDecBuf(byte[] header, byte[] payload, int pOffset, int pLen, List<int> outContentType) {
         if (pLen < 24) { return -1; }
         int ctLen = pLen - 24;
-        byte[] pt = this.decBuf;
-        if (pt == null || pt.Length < ctLen) {
+        byte[]? ptOpt = this.decBuf;
+        byte[] pt;
+        if (ptOpt == null || ptOpt.Length < ctLen) {
             pt = new byte[ctLen + 1024];
             this.decBuf = pt;
+        } else {
+            pt = ptOpt;
         }
         int r = this.DecryptTls12IntoBuf(header, 0, payload, pOffset, pLen, pt, 0);
         if (r >= 0) { outContentType[0] = this.lastContentType; }
@@ -431,7 +437,7 @@ public class TlsCipherState {
             byte[] aad = new byte[5];
             Buffer.BlockCopy(outBuf, outOffset, aad, 0, 5);
             byte[] tag = new byte[16];
-            byte[] ct = AesGcm.Encrypt(this.key, 16, this.nonceBuf, aad, 5, pt, innerLen, tag);
+            byte[]? ct = AesGcm.Encrypt(this.key, 16, this.nonceBuf, aad, 5, pt, innerLen, tag);
             if (ct == null) { return -1; }
             Buffer.BlockCopy(ct, 0, outBuf, ptOff, innerLen);
             Buffer.BlockCopy(tag, 0, outBuf, tagOff, 16);
@@ -475,7 +481,7 @@ public class TlsCipherState {
             byte[] aad = new byte[5];
             Buffer.BlockCopy(outBuf, outOffset, aad, 0, 5);
             byte[] tag = new byte[16];
-            byte[] ct = AesGcm.Encrypt(this.key, 16, this.nonceBuf, aad, 5, pt, innerLen, tag);
+            byte[]? ct = AesGcm.Encrypt(this.key, 16, this.nonceBuf, aad, 5, pt, innerLen, tag);
             if (ct == null) { return -1; }
             Buffer.BlockCopy(ct, 0, outBuf, ptOff, innerLen);
             Buffer.BlockCopy(tag, 0, outBuf, tagOff, 16);
@@ -524,7 +530,7 @@ public class TlsCipherState {
             byte[] aad = new byte[5];
             Buffer.BlockCopy(outBuf, outOffset, aad, 0, 5);
             byte[] tag = new byte[16];
-            byte[] ct = AesGcm.Encrypt(this.key, 16, this.nonceBuf, aad, 5, pt, innerLen, tag);
+            byte[]? ct = AesGcm.Encrypt(this.key, 16, this.nonceBuf, aad, 5, pt, innerLen, tag);
             if (ct == null) { return -1; }
             Buffer.BlockCopy(ct, 0, outBuf, ptOff, innerLen);
             Buffer.BlockCopy(tag, 0, outBuf, tagOff, 16);
@@ -534,12 +540,13 @@ public class TlsCipherState {
         return totalRecLen;
     }
 
-    public byte[] DecryptTls13(byte[] header, byte[] payload, int pOffset, int pLen, List<int> outContentType) {
+    public byte[]? DecryptTls13(byte[] header, byte[] payload, int pOffset, int pLen, List<int> outContentType) {
         int plainLen = this.DecryptTls13IntoDecBuf(header, payload, pOffset, pLen, outContentType);
         if (plainLen < 0) { return null; }
         byte[] pt = new byte[plainLen];
-        if (plainLen > 0) {
-            Buffer.BlockCopy(this.decBuf, 0, pt, 0, plainLen);
+        byte[]? db = this.decBuf;
+        if (plainLen > 0 && db != null) {
+            Buffer.BlockCopy(db, 0, pt, 0, plainLen);
         }
         return pt;
     }
@@ -573,7 +580,7 @@ public class TlsCipherState {
             byte[] aad = new byte[5];
             Buffer.BlockCopy(header, headerOff, aad, 0, 5);
             List<int> ok = new List<int>(); ok.Add(0);
-            byte[] decSoftware = AesGcm.Decrypt(this.key, 16, this.nonceBuf, aad, 5, ct, ctLen, tag, ok);
+            byte[]? decSoftware = AesGcm.Decrypt(this.key, 16, this.nonceBuf, aad, 5, ct, ctLen, tag, ok);
             if (decSoftware == null || ok[0] != -1) { return -1; }
             if (ctLen > 0) { Buffer.BlockCopy(decSoftware, 0, outBuf, outOffset, ctLen); }
         }
@@ -593,10 +600,13 @@ public class TlsCipherState {
     public int DecryptTls13IntoDecBuf(byte[] header, byte[] payload, int pOffset, int pLen, List<int> outContentType) {
         if (pLen < 17) { return -1; }
         int ctLen = pLen - 16;
-        byte[] inner = this.decBuf;
-        if (inner == null || inner.Length < ctLen) {
+        byte[]? innerOpt = this.decBuf;
+        byte[] inner;
+        if (innerOpt == null || innerOpt.Length < ctLen) {
             inner = new byte[ctLen + 1024];
             this.decBuf = inner;
+        } else {
+            inner = innerOpt;
         }
         int r = this.DecryptTls13IntoBuf(header, 0, payload, pOffset, pLen, inner, 0);
         if (r >= 0) { outContentType[0] = this.lastContentType; }

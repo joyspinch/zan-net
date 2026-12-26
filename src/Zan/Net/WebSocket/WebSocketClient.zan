@@ -9,16 +9,17 @@ namespace Zan.Net.WebSocket;
 
 // RFC 6455 WebSocket 客户端（异步套接字 + 显式长度 WsReader，支持二进制 NUL 帧）。
 public class WebSocketClient : IDisposable {
-    private TcpClient conn;
+    private TcpClient? conn;
     private string host;
     private int port;
     private string path;
     // 显式长度缓冲：避免字符串按 NUL 截断二进制负载并限制头部积压。
-    private WsReader reader;
+    private WsReader? reader;
     private WsClientSession session;
 
     // 构造未连接客户端；经 ConnectAsync 使用。
     public WebSocketClient() {
+        this.conn = null;
         this.host = "";
         this.port = 0;
         this.path = "/";
@@ -33,7 +34,7 @@ public class WebSocketClient : IDisposable {
 
     // 带自定义握手头（完整头行如 "Authorization: Bearer ..."）建立连接；行内含 CR/LF/NUL/DEL 时拒绝握手。
     public static async WebSocketClient ConnectAsyncHeaders(string host, int port,
-            string path, List<string> headers) {
+            string path, List<string>? headers) {
         WebSocketClient ws = new WebSocketClient();
         ws.host = host;
         ws.port = port;
@@ -43,11 +44,12 @@ public class WebSocketClient : IDisposable {
         if (!WsHandshake.SafeRequestPart(host, false)
             || !WsHandshake.SafeRequestPart(path, false)
             || !WsHandshake.ValidateCustomRequestHeaders(headers, requestedProtocols)) { return ws; }
-        ws.conn = await TcpClient.ConnectAsync(host, port);
-        if (ws.conn == null) { return ws; }
+        TcpClient? tcp = await TcpClient.ConnectAsync(host, port);
+        ws.conn = tcp;
+        if (tcp == null) { return ws; }
 
         byte[]? keyBytes = RandomNumberGenerator.GetBytes(16);
-        if (keyBytes == null || keyBytes.Length < 16) { ws.conn.Close(); return ws; }
+        if (keyBytes == null || keyBytes.Length < 16) { tcp.Close(); return ws; }
         string key = Base64.Encode(keyBytes, 16);
 
         StringBuilder sb = new StringBuilder();
@@ -71,35 +73,36 @@ public class WebSocketClient : IDisposable {
             }
         }
         sb.Append("\r\n");
-        await ws.conn.SendAsync(sb.ToString());
+        await tcp.SendAsync(sb.ToString());
 
         // 握手接收设 30s 空闲窗口，头部与后续帧字节统一由 WsReader 缓冲。
-        ws.reader = new WsReader(ws.conn.GetSocket());
-        HttpDeadlineToken watch = HttpDeadline.Arm(ws.conn.GetSocket(), 30000);
+        WsReader rdr = new WsReader(tcp.GetSocket());
+        ws.reader = rdr;
+        HttpDeadlineToken? watch = HttpDeadline.Arm(tcp.GetSocket(), 30000);
         int headerEnd = -1;
         bool ok = true;
         while (headerEnd < 0) {
-            if (!WsHandshake.HeaderWithinLimit(-1, ws.reader.Buffered())) { ok = false; break; }
-            int n = await ws.reader.FillMore();
+            if (!WsHandshake.HeaderWithinLimit(-1, rdr.Buffered())) { ok = false; break; }
+            int n = await rdr.FillMore();
             if (n == 0 || HttpDeadline.Expired(watch)) { ok = false; break; }
-            headerEnd = ws.reader.FindHeaderEnd();
-            if (!WsHandshake.HeaderWithinLimit(headerEnd, ws.reader.Buffered())) { ok = false; break; }
+            headerEnd = rdr.FindHeaderEnd();
+            if (!WsHandshake.HeaderWithinLimit(headerEnd, rdr.Buffered())) { ok = false; break; }
         }
         HttpDeadline.Disarm(watch);
         if (!ok) {
-            ws.conn.Close();
+            tcp.Close();
             return ws;
         }
-        string head = ws.reader.Slice(headerEnd);
+        string head = rdr.Slice(headerEnd);
         string acceptSource = key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
         string expectedAccept = Base64.Encode(
             Sha1.Hash(acceptSource, acceptSource.Length), 20);
         if (!WsHandshake.ValidResponseWithProtocols(head, expectedAccept, requestedProtocols)) {
-            ws.conn.Close();
+            tcp.Close();
             return ws;
         }
-        ws.reader.Consume(headerEnd + 4);
-        ws.session.Open(ws.conn, null, null, ws.reader);
+        rdr.Consume(headerEnd + 4);
+        ws.session.Open(tcp, null, null, rdr);
         ws.conn = null;
         ws.reader = null;
 
@@ -152,19 +155,20 @@ public class WebSocketClient : IDisposable {
 
     // 挂起直到下一个文本/二进制消息。返回未截断的原生 byte[]，
     // 彻底消除二进制消息中 NUL 字符被字符串截断的隐患；Close 或断开返回 null。
-    public async byte[] RecvBinary() {
+    public async byte[]? RecvBinary() {
         return await this.RecvBinary(0);
     }
 
     // 带空闲窗口的原生二进制消息接收。
-    public async byte[] RecvBinary(int timeoutMs) {
+    public async byte[]? RecvBinary(int timeoutMs) {
         return await this.session.RecvBinary(timeoutMs);
     }
 
     // 立即断开（不发关闭帧）；RecvText 之后返回 ""。
     public void CloseNow() {
         this.session.CloseNow();
-        if (this.conn != null) { this.conn.Close(); }
+        TcpClient? c = this.conn;
+        if (c != null) { c.Close(); this.conn = null; }
     }
 
     // 协礼关闭：先发空关闭帧再断开。

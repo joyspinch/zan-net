@@ -12,13 +12,13 @@ public class DnsCache {
     private const int MaxEntries = 256;
     private const long DefaultTtlMs = 60000L;
     private const int RecordSize = 32;
-    private static string oldest;
-    private static string newest;
+    private static string? oldest = null;
+    private static string? newest = null;
 
     // 所有记录 TTL 相同，锁内写入顺序就是到期顺序。查找不改变期限。
     private static void Unlink(string key, DnsCacheEntry entry) {
-        string prev = entry.previousKey;
-        string next = entry.nextKey;
+        string? prev = entry.previousKey;
+        string? next = entry.nextKey;
         if (prev == null) { DnsCache.oldest = next; }
         else { DnsCache.entries[prev].nextKey = next; }
         if (next == null) { DnsCache.newest = prev; }
@@ -35,7 +35,7 @@ public class DnsCache {
     public static int Lookup(string host, int port, byte[] outRecords) {
         if (host == null || host.Length == 0 || outRecords == null || outRecords.Length < RecordSize) { return 0; }
         string key = DnsCache.MakeKey(host, port);
-        DnsCacheEntry found = null;
+        DnsCacheEntry found;
         lock (DnsCache.gate) {
             if (!DnsCache.entries.TryGetValue(key, out found)) { return 0; }
             if (Stopwatch.GetMilliseconds() >= found.expiryMs) {
@@ -61,17 +61,19 @@ public class DnsCache {
         DnsCacheEntry entry = new DnsCacheEntry(copy, count, 0L);
         lock (DnsCache.gate) {
             long now = Stopwatch.GetMilliseconds();
-            DnsCacheEntry existing = null;
+            DnsCacheEntry existing;
             if (DnsCache.entries.TryGetValue(key, out existing)) { DnsCache.Unlink(key, existing); }
-            while (DnsCache.oldest != null) {
-                string first = DnsCache.oldest;
+            while (true) {
+                string? first = DnsCache.oldest;
+                if (first == null) { break; }
                 DnsCacheEntry head = DnsCache.entries[first];
                 if (head.expiryMs > now && DnsCache.entries.Count < MaxEntries) { break; }
                 DnsCache.Unlink(first, head);
             }
             entry.expiryMs = now + DefaultTtlMs;
-            entry.previousKey = DnsCache.newest;
-            if (DnsCache.newest != null) { DnsCache.entries[DnsCache.newest].nextKey = key; }
+            string? curNewest = DnsCache.newest;
+            entry.previousKey = curNewest;
+            if (curNewest != null) { DnsCache.entries[curNewest].nextKey = key; }
             else { DnsCache.oldest = key; }
             DnsCache.newest = key;
             DnsCache.entries[key] = entry;
@@ -82,7 +84,7 @@ public class DnsCache {
         if (host == null || host.Length == 0) { return; }
         string key = DnsCache.MakeKey(host, port);
         lock (DnsCache.gate) {
-            DnsCacheEntry found = null;
+            DnsCacheEntry found;
             if (DnsCache.entries.TryGetValue(key, out found)) { DnsCache.Unlink(key, found); }
         }
     }

@@ -9,31 +9,37 @@ namespace Zan.Net.WebSocket;
 // Client-only frame/session state. Handshakes remain in the TCP/TLS facades.
 internal class WsClientSession {
     private object sync;
-    private TcpClient conn;
-    private TlsStream stream;
-    private TlsContext context;
-    private WsReader reader;
+    private TcpClient? conn;
+    private TlsStream? stream;
+    private TlsContext? context;
+    private WsReader? reader;
     private WsAssembler assembler;
     private bool connected;
     private bool sendBusy;
     private bool receiveBusy;
     private Queue<AsyncGate> sendWaiters;
-    private byte[] maskPool;
+    private byte[]? maskPool;
     private int maskPos;
-    private byte[] sendScratch;
+    private byte[]? sendScratch;
     private int lastOpcode;
     private int lastLen;
 
     public WsClientSession() {
         this.sync = new object();
+        this.conn = null;
+        this.stream = null;
+        this.context = null;
+        this.reader = null;
         this.assembler = new WsAssembler(16777216);
         this.sendWaiters = new Queue<AsyncGate>();
+        this.maskPool = null;
         this.maskPos = 256;
+        this.sendScratch = null;
     }
 
     // Transfer transport ownership only after a successful HTTP upgrade. The
     // same reader retains any frame bytes coalesced with the response headers.
-    public void Open(TcpClient conn, TlsStream stream, TlsContext context, WsReader reader) {
+    public void Open(TcpClient? conn, TlsStream? stream, TlsContext? context, WsReader reader) {
         this.conn = conn;
         this.stream = stream;
         this.context = context;
@@ -48,7 +54,7 @@ internal class WsClientSession {
     public int LastLength() { return this.lastLen; }
 
     private async bool AcquireSend() {
-        AsyncGate waiter = null;
+        AsyncGate? waiter = null;
         lock (this.sync) {
             if (!this.connected) { return false; }
             if (!this.sendBusy) {
@@ -74,17 +80,22 @@ internal class WsClientSession {
         }
     }
 
-    private byte[] EncodeRawMaskedFromPool(int opcode, string payload, byte[] payloadBytes,
+    private byte[] EncodeRawMaskedFromPool(int opcode, string? payload, byte[]? payloadBytes,
                                            int payloadOff, int payloadLen, out int outLen) {
-        if (this.maskPool == null) {
-            this.maskPool = new byte[256];
+        byte[]? existingPool = this.maskPool;
+        byte[] pool;
+        if (existingPool == null) {
+            pool = new byte[256];
+            this.maskPool = pool;
             this.maskPos = 256;
+        } else {
+            pool = existingPool;
         }
         if (this.maskPos + 4 > 256) {
-            if (RandomNumberGenerator.Fill(this.maskPool, 256) < 256) {
+            if (RandomNumberGenerator.Fill(pool, 256) < 256) {
                 WsFrame fb = payloadBytes != null
                     ? WsFrame.RawBytes(opcode, payloadBytes, payloadOff, payloadLen)
-                    : WsFrame.RawFrame(opcode, payload, payloadLen);
+                    : WsFrame.RawFrame(opcode, payload != null ? payload : "", payloadLen);
                 outLen = WsFrame.HeaderLen(payloadLen) + 4 + payloadLen;
                 return fb.EncodeMasked();
             }
@@ -93,7 +104,7 @@ internal class WsClientSession {
         int off = this.maskPos;
         this.maskPos = off + 4;
         byte[] res = WsFrame.EncodeMaskedInto(opcode, payload, payloadBytes, payloadOff,
-            payloadLen, this.maskPool, off, this.sendScratch, out outLen);
+            payloadLen, pool, off, this.sendScratch, out outLen);
         this.sendScratch = res;
         return res;
     }
@@ -105,17 +116,18 @@ internal class WsClientSession {
             && (opcode < 8 || len <= 125);
     }
 
-    private async bool SendRawMasked(int opcode, string payload, byte[] payloadBytes, int payloadOff, int len) {
+    private async bool SendRawMasked(int opcode, string? payload, byte[]? payloadBytes, int payloadOff, int len) {
         bool acquired = await this.AcquireSend();
         if (!acquired) { return false; }
-        WsReader owner = null;
+        WsReader? owner = null;
         try {
-            TcpClient tcp = null;
-            TlsStream tls = null;
+            TcpClient? tcp = null;
+            TlsStream? tls = null;
             lock (this.sync) {
-                if (!this.connected || this.reader == null) { return false; }
-                if (!this.reader.AcquireSend()) { return false; }
-                owner = this.reader;
+                WsReader? r = this.reader;
+                if (!this.connected || r == null) { return false; }
+                if (!r.AcquireSend()) { return false; }
+                owner = r;
                 tcp = this.conn;
                 tls = this.stream;
             }
@@ -214,7 +226,7 @@ internal class WsClientSession {
         return false;
     }
 
-    private WsReader AcquireReceive() {
+    private WsReader? AcquireReceive() {
         lock (this.sync) {
             if (!this.connected || this.receiveBusy) { return null; }
             this.receiveBusy = true;
@@ -227,7 +239,7 @@ internal class WsClientSession {
     }
 
     public async string RecvText(int timeoutMs) {
-        WsReader input = this.AcquireReceive();
+        WsReader? input = this.AcquireReceive();
         if (input == null) { return ""; }
         try {
             bool ready = await this.Receive(input, timeoutMs);
@@ -240,8 +252,8 @@ internal class WsClientSession {
         }
     }
 
-    public async byte[] RecvBinary(int timeoutMs) {
-        WsReader input = this.AcquireReceive();
+    public async byte[]? RecvBinary(int timeoutMs) {
+        WsReader? input = this.AcquireReceive();
         if (input == null) { return null; }
         try {
             bool ready = await this.Receive(input, timeoutMs);
@@ -256,11 +268,11 @@ internal class WsClientSession {
     }
 
     public void CloseNow() {
-        WsReader input = null;
-        TcpClient conn = null;
-        TlsStream stream = null;
-        TlsContext context = null;
-        Queue<AsyncGate> waiters = null;
+        WsReader? input = null;
+        TcpClient? conn = null;
+        TlsStream? stream = null;
+        TlsContext? context = null;
+        Queue<AsyncGate>? waiters = null;
         lock (this.sync) {
             this.connected = false;
             input = this.reader;
@@ -286,7 +298,7 @@ internal class WsClientSession {
                 if (context != null) { context.Free(); }
             }
         } finally {
-            while (waiters.Count() > 0) { waiters.Dequeue().Signal(); }
+            if (waiters != null) { while (waiters.Count() > 0) { waiters.Dequeue().Signal(); } }
         }
     }
 

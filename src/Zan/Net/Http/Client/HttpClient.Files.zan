@@ -182,8 +182,8 @@ public partial class HttpClient {
             throw new FileNotFoundException("Could not open file: "
                 + localPath);
         }
-        if (this.callPolicy != null
-            && fileLen > this.callPolicy.MaxRequestBytes()) {
+        ExternalCallPolicy? cp = this.callPolicy;
+        if (cp != null && fileLen > cp.MaxRequestBytes()) {
             this.CheckRequestLimit(fileLen);
         }
         HttpClient.ValidateMultipartToken("field name", field);
@@ -251,7 +251,8 @@ public partial class HttpClient {
         // 先完整发送 multipart 首跳，再仅对安全改写的 GET 跟随重定向。
         HttpResponse resp = await this.SendBytesBodyAsync("POST", path, head,
             localPath, fileLen, tail, total);
-        if (this.callPolicy != null && this.callPolicy.MaxRedirects() > 0) {
+        ExternalCallPolicy? cp = this.callPolicy;
+        if (cp != null && cp.MaxRedirects() > 0) {
             return await this.FollowBytesFromResponse("POST", path, "",
                 HttpClient.SendBytesOnceAsync, resp);
         }
@@ -291,7 +292,8 @@ public partial class HttpClient {
         this.FreezeSecurity();
         this.SetDownloadError("");
         int bodyLimit = 0;
-        if (this.callPolicy != null) { bodyLimit = this.callPolicy.MaxBodyBytes(); }
+        ExternalCallPolicy? cp = this.callPolicy;
+        if (cp != null) { bodyLimit = cp.MaxBodyBytes(); }
         if (!this.IsTargetPolicyAllowed()) {
             this.SetDownloadError("external target is not allowed");
             return 0 - 1;
@@ -311,7 +313,7 @@ public partial class HttpClient {
         }
 
         string req = this.BuildDownloadRequest(path, (long)have);
-        PooledHttpConnection channel = null;
+        PooledHttpConnection? channel = null;
         try {
             channel = await this.OpenChannel(false);
         } catch (HttpRequestException e) {
@@ -320,9 +322,9 @@ public partial class HttpClient {
         }
         if (channel == null) { return 0 - 1; }
         TcpClient conn = channel.conn;
-        TlsStream stream = channel.tls;
+        TlsStream? stream = channel.tls;
 
-        HttpDeadlineToken watch = HttpDeadline.Arm(conn.Sock(), this.WriteBudget(), this.TotalBudget());
+        HttpDeadlineToken? watch = HttpDeadline.Arm(conn.Sock(), this.WriteBudget(), this.TotalBudget());
         int sent = await this.WriteTextRequest(channel, req);
         if (sent != req.Length) {
             this.SetDownloadError("下载请求发送失败");
@@ -332,7 +334,7 @@ public partial class HttpClient {
         }
         HttpDeadline.Touch(watch, this.ReadBudget());
 
-        string[] headParts = await this.ReadStreamingHeadAsync(channel, watch);
+        string[]? headParts = await this.ReadStreamingHeadAsync(channel, watch);
         if (headParts == null) {
             this.SetDownloadError("响应头不完整");
             HttpDeadline.Disarm(watch);
@@ -359,9 +361,9 @@ public partial class HttpClient {
         }
 
         if (status >= 300 && status < 400) {
-            bool wantHop = this.callPolicy != null
-                && this.callPolicy.MaxRedirects() > 0
-                && hops < this.callPolicy.MaxRedirects()
+            bool wantHop = cp != null
+                && cp.MaxRedirects() > 0
+                && hops < cp.MaxRedirects()
                 && (status == 301 || status == 302 || status == 303
                     || status == 307 || status == 308);
             if (!wantHop) {
@@ -379,7 +381,7 @@ public partial class HttpClient {
                 return 0 - 1;
             }
             // 相对引用按当前请求路径解析（下载通道同样是 GET 幂等重放）。
-            ExternalTarget target = ExternalTarget.Parse(
+            ExternalTarget? target = ExternalTarget.Parse(
                 HttpClient.ResolveLocation(path, location, this.useTls,
                     this.host, this.port));
             string canonical = target != null ? target.Canonical() : "";
@@ -445,7 +447,7 @@ public partial class HttpClient {
         }
         string mode = "wb";
         if (resume) { mode = "ab"; }
-        FileStream outFs = HttpClient.TryOpenFile(localPath, mode);
+        FileStream? outFs = HttpClient.TryOpenFile(localPath, mode);
         if (outFs == null) {
             HttpDeadline.Disarm(watch);
             channel.Dispose();
@@ -515,7 +517,7 @@ public partial class HttpClient {
 
             if (!finished) {
                 string c;
-                if (this.useTls) { c = await stream.RecvAsync(65536); }
+                if (this.useTls && stream != null) { c = await stream.RecvAsync(65536); }
                 else { c = await conn.RecvAsync(65536); }
                 if (c.Length == 0) { finished = true; }
                 else {
@@ -578,7 +580,8 @@ public partial class HttpClient {
         this.FreezeSecurity();
         this.SetDownloadError("");
         long bodyLimit = 0;
-        if (this.callPolicy != null) { bodyLimit = (long)this.callPolicy.MaxBodyBytes(); }
+        ExternalCallPolicy? cp = this.callPolicy;
+        if (cp != null) { bodyLimit = (long)cp.MaxBodyBytes(); }
         if (!this.IsTargetPolicyAllowed()) {
             this.SetDownloadError("external target is not allowed");
             return 0 - 1;
@@ -594,7 +597,7 @@ public partial class HttpClient {
         }
 
         string req = this.BuildDownloadRequest(path, have);
-        PooledHttpConnection channel = null;
+        PooledHttpConnection? channel = null;
         try {
             channel = await this.OpenChannel(false);
         } catch (HttpRequestException e) {
@@ -603,10 +606,10 @@ public partial class HttpClient {
         }
         if (channel == null) { return 0 - 1; }
         TcpClient conn = channel.conn;
-        TlsStream stream = channel.tls;
+        TlsStream? stream = channel.tls;
 
-        HttpDeadlineToken watch = HttpDeadline.Arm(conn.Sock(), this.WriteBudget(), this.TotalBudget());
-        if (this.callPolicy != null && (long)req.Length > this.callPolicy.MaxRequestBytes()) {
+        HttpDeadlineToken? watch = HttpDeadline.Arm(conn.Sock(), this.WriteBudget(), this.TotalBudget());
+        if (cp != null && (long)req.Length > cp.MaxRequestBytes()) {
             this.SetDownloadError("请求体超限");
             HttpDeadline.Disarm(watch);
             channel.Dispose();
@@ -637,7 +640,7 @@ public partial class HttpClient {
             int remHead = 262144 - hlen;
             if (remHead < want) { want = remHead; }
             int got;
-            if (this.useTls) { got = await stream.RecvBytesAsync(headChunk, 0, want); }
+            if (this.useTls && stream != null) { got = await stream.RecvBytesAsync(headChunk, 0, want); }
             else { got = await Socket.RecvBytesAsync(conn.Sock(), headChunk, want); }
             lastHeadGot = got;
             if (got <= 0) { closed = true; }
@@ -709,9 +712,9 @@ public partial class HttpClient {
         // （幂等）原样重放，防环、每跳重审目标、共享 totalDeadlineUs；
         // 未启用或超限时按错误状态拒绝落盘。
         if (status >= 300 && status < 400) {
-            bool wantHop = this.callPolicy != null
-                && this.callPolicy.MaxRedirects() > 0
-                && hops < this.callPolicy.MaxRedirects()
+            bool wantHop = cp != null
+                && cp.MaxRedirects() > 0
+                && hops < cp.MaxRedirects()
                 && (status == 301 || status == 302 || status == 303
                     || status == 307 || status == 308);
             if (!wantHop) {
@@ -729,7 +732,7 @@ public partial class HttpClient {
                 return 0 - 1;
             }
             // 相对引用按当前请求路径解析（下载通道同样是 GET 幂等重放）。
-            ExternalTarget target = ExternalTarget.Parse(
+            ExternalTarget? target = ExternalTarget.Parse(
                 HttpClient.ResolveLocation(path, location, this.useTls,
                     this.host, this.port));
             string canonical = target != null ? target.Canonical() : "";
@@ -795,7 +798,7 @@ public partial class HttpClient {
         }
         string mode = "wb";
         if (resume) { mode = "ab"; }
-        FileStream outFs = HttpClient.TryOpenFile(localPath, mode);
+        FileStream? outFs = HttpClient.TryOpenFile(localPath, mode);
         if (outFs == null) {
             this.SetDownloadError("无法打开本地归档文件");
             HttpDeadline.Disarm(watch);
@@ -815,7 +818,7 @@ public partial class HttpClient {
             if (fromExtra) {
                 n = extraLen;
                 extraLen = 0;
-            } else if (this.useTls) { n = await stream.RecvBytesAsync(buf, 0, 65536); }
+            } else if (this.useTls && stream != null) { n = await stream.RecvBytesAsync(buf, 0, 65536); }
             else { n = await Socket.RecvBytesAsync(conn.Sock(), buf, 65536); }
             lastBodyN = n;
             if (n <= 0) { finished = true; }

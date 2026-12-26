@@ -31,8 +31,8 @@ public class HttpBufferPool {
         return (int)(h & (long)(HttpBufferPool.StripeCount - 1));
     }
 
-    private static StringBuilder PopSb(HttpBufferStripe s) {
-        StringBuilder sb = null;
+    private static StringBuilder? PopSb(HttpBufferStripe s) {
+        StringBuilder? sb = null;
         Mutex.Lock(s.mu);
         int n = s.builders.Count;
         if (n > 0) {
@@ -45,7 +45,7 @@ public class HttpBufferPool {
     }
 
     // 从 `list` 弹出末尾元素；空则返回 null。调用方已持条带锁。
-    private static byte[] PopBytes(List<byte[]> list) {
+    private static byte[]? PopBytes(List<byte[]> list) {
         int n = list.Count;
         if (n == 0) { return null; }
         byte[] b = list[n - 1];
@@ -53,8 +53,8 @@ public class HttpBufferPool {
         return b;
     }
 
-    private static byte[] TryPopBucket(HttpBufferStripe s, int minCap) {
-        byte[] b = null;
+    private static byte[]? TryPopBucket(HttpBufferStripe s, int minCap) {
+        byte[]? b = null;
         Mutex.Lock(s.mu);
         if (minCap <= 16384) {
             b = HttpBufferPool.PopBytes(s.pool16k);
@@ -72,7 +72,7 @@ public class HttpBufferPool {
         HttpBufferStripe[] st = HttpBufferPool.stripes;
         if (st == null) { return new StringBuilder(); }
         int idx = HttpBufferPool.StripeIndex();
-        StringBuilder sb = HttpBufferPool.PopSb(st[idx]);
+        StringBuilder? sb = HttpBufferPool.PopSb(st[idx]);
         if (sb != null) { return sb; }
         sb = HttpBufferPool.PopSb(st[(idx + 1) & 15]);
         if (sb != null) { return sb; }
@@ -98,7 +98,7 @@ public class HttpBufferPool {
         HttpBufferStripe[] st = HttpBufferPool.stripes;
         if (st != null) {
             int idx = HttpBufferPool.StripeIndex();
-            byte[] b = HttpBufferPool.TryPopBucket(st[idx], minCap);
+            byte[]? b = HttpBufferPool.TryPopBucket(st[idx], minCap);
             if (b != null) { return b; }
             b = HttpBufferPool.TryPopBucket(st[(idx + 1) & 15], minCap);
             if (b != null) { return b; }

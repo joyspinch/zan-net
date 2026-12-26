@@ -6,7 +6,7 @@ namespace Zan.Net.Http.Http2;
 internal class Http2ServerStream {
     public int streamId;
     public HttpRequest request;
-    public ByteBuffer bodyBuffer;
+    public ByteBuffer? bodyBuffer;
     public bool complete;
     public bool reset;
     public int declaredLength = -1;
@@ -18,10 +18,14 @@ internal class Http2ServerStream {
         this.bodyBuffer = null;
     }
     public ByteBuffer EnsureBodyBuffer() {
-        if (this.bodyBuffer == null) { this.bodyBuffer = ByteBuffer.Alloc(1024); }
-        return this.bodyBuffer;
+        ByteBuffer? b = this.bodyBuffer;
+        if (b != null) { return b; }
+        ByteBuffer fresh = ByteBuffer.Alloc(1024);
+        this.bodyBuffer = fresh;
+        return fresh;
     }
     public void Dispose() {
-        if (this.bodyBuffer != null) { this.bodyBuffer.Free(); this.bodyBuffer = null; }
+        ByteBuffer? b = this.bodyBuffer;
+        if (b != null) { b.Free(); this.bodyBuffer = null; }
     }
 }

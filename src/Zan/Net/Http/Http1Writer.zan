@@ -7,7 +7,7 @@ namespace Zan.Net.Http;
 // expose a socket, and the plaintext path need not load the TLS package.
 public class Http1Writer {
     private Http1SendViewFn send;
-    private Http1SendViewSyncFn syncSend;
+    private Http1SendViewSyncFn? syncSend;
     private int maxSegment;
     private nint directSock;
     private bool nonBlocking;
@@ -36,7 +36,7 @@ public class Http1Writer {
         this.nonBlocking = false;
     }
 
-    public Http1Writer(Http1SendViewFn send, Http1SendViewSyncFn syncSend, int maxSegment) {
+    public Http1Writer(Http1SendViewFn send, Http1SendViewSyncFn? syncSend, int maxSegment) {
         this.send = send;
         this.syncSend = syncSend;
         this.maxSegment = maxSegment;
@@ -45,8 +45,9 @@ public class Http1Writer {
     }
 
     public bool TrySendViewSync(StringView view, out int sent) {
-        if (this.syncSend != null) {
-            long r = this.syncSend(view);
+        Http1SendViewSyncFn? s = this.syncSend;
+        if (s != null) {
+            long r = s(view);
             if (r >= 0L) {
                 sent = (int)r;
                 return true;

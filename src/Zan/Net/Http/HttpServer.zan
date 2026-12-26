@@ -9,7 +9,7 @@ namespace Zan.Net.Http;
 public class HttpServer : IDisposable {
     private static const int ConnShardCount = 16;
 
-    private TcpListener listener;
+    private TcpListener? listener = null;
     public string host;
     public int port;
     private bool running;
@@ -23,7 +23,7 @@ public class HttpServer : IDisposable {
     private int maxRequestBytes;
     private int maxHeaderBytes;
     public int workerCount;
-    private HttpRequestHandler requestHandler;
+    private HttpRequestHandler? requestHandler;
     private long lastConnTask;
 
     public int activeConnections {
@@ -150,7 +150,7 @@ public class HttpServer : IDisposable {
 
     // 注册每个传入请求都会调用的处理器。
     // 设置后取代默认的占位响应。
-    public HttpServer OnRequest(HttpRequestHandler handler) {
+    public HttpServer OnRequest(HttpRequestHandler? handler) {
         this.requestHandler = handler;
         return this;
     }
@@ -172,12 +172,13 @@ public class HttpServer : IDisposable {
         }
 
         Socket.Initialize();
-        this.listener = new TcpListener(this.host, this.port);
-        this.listener.Start();
+        TcpListener activeListener = new TcpListener(this.host, this.port);
+        this.listener = activeListener;
+        activeListener.Start();
         this.running = true;
 
         while (this.running) {
-            nint clientSock = await this.listener.AcceptAsync();
+            nint clientSock = await activeListener.AcceptAsync();
             if (clientSock >= 0) {
                 Socket.SetNoDelay(clientSock);
                 if (!this.TryAcquireConnection(clientSock)) {
@@ -205,22 +206,24 @@ public class HttpServer : IDisposable {
                 break;
             }
         }
-        string ip = null;
+        string? ip = null;
         if (this.maxConnectionsPerIp > 0) {
             string peerIp = Socket.RemoteIp(clientSock);
             if (peerIp != null && peerIp.Length > 0) {
                 HttpConnShard ipShard = this.connShards[HttpServer.IpShardIndex(peerIp)];
                 bool ipAllowed = true;
                 lock (ipShard) {
-                    if (ipShard.ipCounts == null) {
-                        ipShard.ipCounts = new Dictionary<string, int>();
+                    Dictionary<string, int>? counts = ipShard.ipCounts;
+                    if (counts == null) {
+                        counts = new Dictionary<string, int>();
+                        ipShard.ipCounts = counts;
                     }
                     int curIp = 0;
-                    ipShard.ipCounts.TryGetValue(peerIp, out curIp);
+                    counts.TryGetValue(peerIp, out curIp);
                     if (curIp >= this.maxConnectionsPerIp) {
                         ipAllowed = false;
                     } else {
-                        ipShard.ipCounts[peerIp] = curIp + 1;
+                        counts[peerIp] = curIp + 1;
                         ip = peerIp;
                     }
                 }
@@ -234,10 +237,12 @@ public class HttpServer : IDisposable {
         lock (sockShard) {
             sockShard.sockets.Add(clientSock);
             if (ip != null) {
-                if (sockShard.socketIps == null) {
-                    sockShard.socketIps = new Dictionary<nint, string>();
+                Dictionary<nint, string>? sIps = sockShard.socketIps;
+                if (sIps == null) {
+                    sIps = new Dictionary<nint, string>();
+                    sockShard.socketIps = sIps;
                 }
-                sockShard.socketIps[clientSock] = ip;
+                sIps[clientSock] = ip;
             }
         }
         if (!this.running) {
@@ -249,24 +254,28 @@ public class HttpServer : IDisposable {
     // 16 分片释放连接槽位并无锁归还全局并发计数。
     private void ReleaseConnection(nint clientSock) {
         HttpConnShard sockShard = this.connShards[HttpServer.SocketShardIndex(clientSock)];
-        string ip = null;
+        string ip = "";
+        bool hasIp = false;
         lock (sockShard) {
             sockShard.sockets.Remove(clientSock);
-            if (sockShard.socketIps != null && sockShard.socketIps.TryGetValue(clientSock, out ip)) {
-                sockShard.socketIps.Remove(clientSock);
+            Dictionary<nint, string>? sIps = sockShard.socketIps;
+            if (sIps != null && sIps.TryGetValue(clientSock, out ip)) {
+                hasIp = true;
+                sIps.Remove(clientSock);
             }
         }
-        if (ip != null) {
+        if (hasIp) {
             HttpConnShard ipShard = this.connShards[HttpServer.IpShardIndex(ip)];
             lock (ipShard) {
-                if (ipShard.ipCounts != null) {
+                Dictionary<string, int>? counts = ipShard.ipCounts;
+                if (counts != null) {
                     int curIp = 0;
-                    if (ipShard.ipCounts.TryGetValue(ip, out curIp)) {
+                    if (counts.TryGetValue(ip, out curIp)) {
                         int c = curIp - 1;
                         if (c <= 0) {
-                            ipShard.ipCounts.Remove(ip);
+                            counts.Remove(ip);
                         } else {
-                            ipShard.ipCounts[ip] = c;
+                            counts[ip] = c;
                         }
                     }
                 }
@@ -279,7 +288,7 @@ public class HttpServer : IDisposable {
     // 使用 HttpDeadline 设定 3 秒硬超时并用 finally 闭环关闭连接，
     // 防止慢客户端故意不收包导致 RejectOverloaded 协程挂起与句柄泄露。
     private static async void RejectOverloaded(nint clientSock) {
-        HttpDeadlineToken watch = HttpDeadline.Arm(clientSock, NetConstants.TimeoutHardRejectMs);
+        HttpDeadlineToken? watch = HttpDeadline.Arm(clientSock, NetConstants.TimeoutHardRejectMs);
         TcpClient client = TcpClient.FromSocket(clientSock);
         try {
             HttpResponse busy = HttpResponse.WithStatus(503, "Service Unavailable",
@@ -325,7 +334,7 @@ public class HttpServer : IDisposable {
     // 挂断——请求未在 <paramref name="timeoutMs"/> 内完成
     // （slowloris 防护：截止时间按请求单独设定，
     // 不会因零散到达的字节而刷新）。
-    public static async void ServeConnection(nint clientSock, HttpRequestHandler handler,
+    public static async void ServeConnection(nint clientSock, HttpRequestHandler? handler,
                                       int maxHeaderBytes, int maxRequestBytes,
                                       int timeoutMs) {
         await HttpServer.ServePrimed(clientSock, handler, "",
@@ -336,7 +345,7 @@ public class HttpServer : IDisposable {
     // 将 `pending` 放回流头部。同时服务 HTTP 与 WebSocket 的端口
     // 需要先查看请求头部才能确定协议类型，
     // 并把已消费的字节交给本函数。
-    public static async void ServePrimed(nint clientSock, HttpRequestHandler handler,
+    public static async void ServePrimed(nint clientSock, HttpRequestHandler? handler,
                                   string pending,
                                   int maxHeaderBytes, int maxRequestBytes,
                                   int timeoutMs) {
@@ -352,7 +361,7 @@ public class HttpServer : IDisposable {
     }
 
     // 原生字节数组重载：将已读前缀放回流头部。完全二进制安全，杜绝 NUL 截断。
-    public static async void ServePrimedBytes(nint clientSock, HttpRequestHandler handler,
+    public static async void ServePrimedBytes(nint clientSock, HttpRequestHandler? handler,
                                        byte[] pending, int pendingLen,
                                        int maxHeaderBytes, int maxRequestBytes,
                                        int timeoutMs) {
@@ -368,11 +377,11 @@ public class HttpServer : IDisposable {
     // （如 WebSocket 端口先读握手头部）交回 HTTP 循环：拆包器连同
     // 其中未消费的字节一并交接，无需把字节转成字符串再放回——
     // 二进制正文在这一步转换里会被 NUL 截断。
-    public static async void ServeFramed(nint clientSock, HttpRequestHandler handler,
+    public static async void ServeFramed(nint clientSock, HttpRequestHandler? handler,
                                   HttpFramer framer,
                                   int maxHeaderBytes, int maxRequestBytes,
                                   int timeoutMs) {
-        HttpDeadlineToken watch = HttpDeadline.Arm(clientSock, timeoutMs);
+        HttpDeadlineToken? watch = HttpDeadline.Arm(clientSock, timeoutMs);
         try {
             await HttpServer.ServeFramedCore(clientSock, handler, framer,
                 maxHeaderBytes, maxRequestBytes, timeoutMs, watch);
@@ -384,10 +393,10 @@ public class HttpServer : IDisposable {
     // HTTP 连接循环本体：读头块 → 解析 → 读正文 → 分发
     // 处理器 → 按字节长度发响应，keep-alive 循环；431/413/400/501
     // 拒绝响应在此统一发送并关闭连接。
-    public static async int ServeFramedCore(nint clientSock, HttpRequestHandler handler,
+    public static async int ServeFramedCore(nint clientSock, HttpRequestHandler? handler,
                                   HttpFramer framer,
                                   int maxHeaderBytes, int maxRequestBytes,
-                                  int timeoutMs, HttpDeadlineToken watch) {
+                                  int timeoutMs, HttpDeadlineToken? watch) {
         TcpClient client = TcpClient.FromSocket(clientSock);
         // 处理器抛出的异常会跳过顺序清理语句（见
         // 与待处理缓冲、连接 fd、deadline 槽位都会泄漏。cleanup 交给
@@ -403,10 +412,10 @@ public class HttpServer : IDisposable {
     }
 
     // Compatibility entry point for an already framed TCP connection.
-    public static async int ServeFramedInner(nint clientSock, HttpRequestHandler handler,
+    public static async int ServeFramedInner(nint clientSock, HttpRequestHandler? handler,
                                   HttpFramer framer,
                                   int maxHeaderBytes, int maxRequestBytes,
-                                  int timeoutMs, HttpDeadlineToken watch,
+                                  int timeoutMs, HttpDeadlineToken? watch,
                                   TcpClient client) {
         client.EnsureNonBlocking();
         Http1Writer writer = new Http1Writer(client.SendViewAsync, 0, clientSock);
@@ -417,9 +426,9 @@ public class HttpServer : IDisposable {
 
     // The caller owns the connection and deadline. This loop only sees the
     // transport's HTTP bytes, regardless of whether they came through TLS.
-    public static async int ServeHttp1Session(HttpRequestHandler handler, HttpFramer framer,
+    public static async int ServeHttp1Session(HttpRequestHandler? handler, HttpFramer framer,
             Http1Writer writer, int maxHeaderBytes, int maxRequestBytes, int timeoutMs,
-            HttpDeadlineToken watch, string defaultBody) {
+            HttpDeadlineToken? watch, string defaultBody) {
         int reject = 0;
         HttpRequest request = new HttpRequest();
         while (true) {
@@ -464,7 +473,7 @@ public class HttpServer : IDisposable {
             Worker.BumpStat();
 
             HttpDeadline.Touch(watch, timeoutMs);
-            HttpResponse response = null;
+            HttpResponse? response = null;
             if (handler == null) {
                 response = HttpResponse.Ok(defaultBody);
             } else {
@@ -476,23 +485,26 @@ public class HttpServer : IDisposable {
                     HttpServer.LogCallbackFailure("handler", request, "non-Exception throw");
                 }
             }
+            HttpResponse finalResp;
             if (response == null) {
-                response = HttpResponse.ServerError("internal error");
+                finalResp = HttpResponse.ServerError("internal error");
                 keepAlive = false;
+            } else {
+                finalResp = response;
             }
-            response.SetKeepAlive(keepAlive);
+            finalResp.SetKeepAlive(keepAlive);
             bool sent = false;
             try {
-                sent = await HttpServer.WriteHttp1Response(writer, response, request);
+                sent = await HttpServer.WriteHttp1Response(writer, finalResp, request);
             } finally {
-                response.Dispose();
+                finalResp.Dispose();
             }
             if (!sent) { break; }
             Worker.BumpSent();
             if (!keepAlive) { break; }
         }
 
-        HttpResponse failure = HttpServer.Rejection(reject);
+        HttpResponse? failure = HttpServer.Rejection(reject);
         if (failure != null) {
             failure.SetKeepAlive(false);
             try {
@@ -504,14 +516,14 @@ public class HttpServer : IDisposable {
         return 0;
     }
 
-    private static void LogCallbackFailure(string stage, HttpRequest request, string detail) {
+    private static void LogCallbackFailure(string stage, HttpRequest? request, string detail) {
         try {
             string target = request != null ? " on " + request.method + " " + request.path : "";
             Console.WriteLine("[http] " + stage + " exception" + target + ": " + detail);
         } catch { /* Logging must not interrupt the response or connection cleanup. */ }
     }
 
-    private static HttpResponse Rejection(int status) {
+    private static HttpResponse? Rejection(int status) {
         if (status == 431) {
             return HttpResponse.WithStatus(431, "Request Header Fields Too Large", "header block exceeds limit");
         }
@@ -527,7 +539,7 @@ public class HttpServer : IDisposable {
         return null;
     }
 
-    private static async bool WriteHttp1Response(Http1Writer writer, HttpResponse response, HttpRequest request) {
+    private static async bool WriteHttp1Response(Http1Writer writer, HttpResponse response, HttpRequest? request) {
         int status = response.statusCode;
         bool omitBody = (request != null && request.method == "HEAD")
             || (status >= 100 && status < 200) || status == 204 || status == 304;
@@ -549,10 +561,11 @@ public class HttpServer : IDisposable {
         if (omitBody) { return true; }
         if (response.framingChunked) {
             while (true) {
-                byte[] piece = null;
-                if (response.chunkSource != null) {
+                byte[]? piece = null;
+                HttpChunkSource? src = response.chunkSource;
+                if (src != null) {
                     try {
-                        piece = await response.chunkSource();
+                        piece = await src();
                     } catch (Exception e) {
                         // Headers are already on the wire. Closing without the
                         // terminator marks this response as incomplete.
@@ -577,10 +590,11 @@ public class HttpServer : IDisposable {
             int termSent = await writer.SendTextAsync(term);
             return termSent == term.Length;
         }
-        if (binary) {
+        byte[]? bBytes = response.bodyBytes;
+        if (binary && bBytes != null) {
             int count = response.BodyLength();
             if (count > 0) {
-                int sent = await writer.SendFrameAsync(response.bodyBytes, count);
+                int sent = await writer.SendFrameAsync(bBytes, count);
                 return sent == count;
             }
         }
@@ -591,14 +605,15 @@ public class HttpServer : IDisposable {
     // 由各连接协程的 finally 独占关闭句柄并归还 activeConnections 计数（防双关与负计数）。
     public void Stop() {
         this.running = false;
-        if (this.listener != null) {
-            this.listener.Stop();
+        TcpListener? l = this.listener;
+        if (l != null) {
+            l.Stop();
         }
         if (this.connShards != null) {
             for (int i = 0; i < this.connShards.Length; i = i + 1) {
                 HttpConnShard shard = this.connShards[i];
                 if (shard == null) { continue; }
-                List<nint> socks = null;
+                List<nint>? socks = null;
                 lock (shard) {
                     if (shard.sockets.Count() > 0) {
                         socks = shard.sockets.ToList();

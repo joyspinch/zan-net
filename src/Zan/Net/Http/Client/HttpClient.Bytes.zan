@@ -18,7 +18,8 @@ public partial class HttpClient {
         this.CheckRequestLimit(bodyLen);
         this.CheckTargetPolicy();
         HttpResponse resp = await this.SendBytesOnce(method, path, body, null, bodyLen);
-        if (this.callPolicy != null && this.callPolicy.MaxRedirects() > 0) {
+        ExternalCallPolicy? cp = this.callPolicy;
+        if (cp != null && cp.MaxRedirects() > 0) {
             resp = await this.FollowBytesFromResponse(method, path, body,
                 HttpClient.SendBytesOnceAsync, resp);
         }
@@ -59,12 +60,12 @@ public partial class HttpClient {
         return await client.SendBytesOnce(method, path, body, null, bodyLen);
     }
 
-    private async HttpResponse SendBytesOnce(string method, string path, string body,
-            byte[] rawBody, int bodyLen) {
+    private async HttpResponse SendBytesOnce(string method, string path, string? body,
+            byte[]? rawBody, int bodyLen) {
         string req = this.BuildRequestHead(method, path, bodyLen, true);
-        PooledHttpConnection channel = await this.OpenChannel(true);
-        if (channel == null) { this.FailConnect(); }
-        HttpDeadlineToken watch = null;
+        PooledHttpConnection? channel = await this.OpenChannel(true);
+        if (channel == null) { this.FailConnect(); throw new HttpRequestException("connect failed"); }
+        HttpDeadlineToken? watch = null;
         try {
             watch = HttpDeadline.Arm(channel.conn.Sock(), this.WriteBudget(), this.TotalBudget());
             int sent = await this.WriteStringBytes(channel, req, req.Length);
@@ -72,13 +73,15 @@ public partial class HttpClient {
             if (bodyLen > 0 && (rawBody != null || body != null)) {
                 int written = 0;
                 if (rawBody != null) { written = await this.WriteRawBytes(channel, rawBody, bodyLen); }
-                else { written = await this.WriteStringBytes(channel, body, bodyLen); }
+                else if (body != null) { written = await this.WriteStringBytes(channel, body, bodyLen); }
                 if (written != bodyLen) {
                     throw new HttpRequestException("request body write failed");
                 }
             }
-            HttpResponse resp = await this.ReadFramedResponse(channel.framer, path, method, watch, true);
-            if (resp == null) { this.FailMissingResponse(watch); }
+            HttpFramer? fr = channel.framer;
+            if (fr == null) { throw new HttpRequestException("missing framer"); }
+            HttpResponse? resp = await this.ReadFramedResponse(fr, path, method, watch, true);
+            if (resp == null) { this.FailMissingResponse(watch); throw new HttpRequestException("missing response"); }
             return resp;
         } finally {
             HttpDeadline.Disarm(watch);
@@ -93,9 +96,9 @@ public partial class HttpClient {
         this.CheckRequestLimit(total);
         this.CheckTargetPolicy();
         string req = this.BuildRequestHead(method, path, total, true);
-        PooledHttpConnection channel = await this.OpenChannel(true);
-        if (channel == null) { this.FailConnect(); }
-        HttpDeadlineToken watch = null;
+        PooledHttpConnection? channel = await this.OpenChannel(true);
+        if (channel == null) { this.FailConnect(); throw new HttpRequestException("connect failed"); }
+        HttpDeadlineToken? watch = null;
         try {
             watch = HttpDeadline.Arm(channel.conn.Sock(), this.WriteBudget(), this.TotalBudget());
             int sent = await this.WriteStringBytes(channel, req, req.Length);
@@ -126,8 +129,10 @@ public partial class HttpClient {
             int suffix = await this.WriteStringBytes(channel, tail, tail.Length);
             if (suffix != tail.Length) { throw new HttpRequestException("upload write failed"); }
             this.UploadTick(total, total);
-            HttpResponse resp = await this.ReadFramedResponse(channel.framer, path, method, watch, true);
-            if (resp == null) { this.FailMissingResponse(watch); }
+            HttpFramer? fr = channel.framer;
+            if (fr == null) { throw new HttpRequestException("missing framer"); }
+            HttpResponse? resp = await this.ReadFramedResponse(fr, path, method, watch, true);
+            if (resp == null) { this.FailMissingResponse(watch); throw new HttpRequestException("missing response"); }
             return resp;
         } finally {
             HttpDeadline.Disarm(watch);

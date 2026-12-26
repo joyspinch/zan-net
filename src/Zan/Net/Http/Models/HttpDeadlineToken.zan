@@ -7,7 +7,7 @@ public class HttpDeadlineToken : IDisposable {
     public int slot;
     public int generation;
     public bool disarmed;
-    public HttpDeadlineSlot slotRef;
+    public HttpDeadlineSlot? slotRef;
 
     // token 记录槽位下标与创建时的 generation，
     // 用于槽位复用后旧 token 不再误操作新连接。

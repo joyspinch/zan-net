@@ -25,15 +25,15 @@ public class HttpFramer : IDisposable {
     public nint sock;
     // TLS 字节源槽（明文为空，直接从 sock 读）。核心不拼 TlsStream
     // 类型名——分片经 FramerRecvFn 注入实例方法组（HttpFramerTls.Create）。
-    public FramerRecvFn recv;
-    public FramerRecvPtrFn recvPtr;
-    public FramerRecvSyncFn recvSync;
-    public FramerRecvBytesFn recvBytes;
-    public FramerRecvBytesSyncFn recvBytesSync;
+    public FramerRecvFn? recv;
+    public FramerRecvPtrFn? recvPtr;
+    public FramerRecvSyncFn? recvSync;
+    public FramerRecvBytesFn? recvBytes;
+    public FramerRecvBytesSyncFn? recvBytesSync;
     // 接收暂存区：从连接池借来的 64KB 复用缓冲区（每条连接构建一块
     // 的代价在短连接负载下比处理请求本身还贵）。
-    public string buf;
-    private byte[] recvBuf;
+    public string? buf;
+    private byte[]? recvBuf;
     public int bufCap;
     // 已收到但尚未消费的字节，带显式长度。
     public ByteBuffer pend;
@@ -59,7 +59,7 @@ public class HttpFramer : IDisposable {
         this.buf = null;
         this.recvBuf = null;
         this.bufCap = 65536;
-        this.pend = null;
+        this.pend = ByteBuffer.Alloc(4096);
         this.scanned = 0;
         this.closed = false;
         this.wireBytes = 0;
@@ -71,7 +71,6 @@ public class HttpFramer : IDisposable {
         HttpFramer f = new HttpFramer();
         f.sock = sock;
         f.bufCap = 65536;
-        f.pend = ByteBuffer.Alloc(4096);
         return f;
     }
 
@@ -96,17 +95,27 @@ public class HttpFramer : IDisposable {
     // 接收一次，把收到的字节追加到待处理缓冲区。
     // 返回收到的字节数，0 表示对端关闭。
     private byte[] EnsureRecvBuf() {
-        if (this.recvBuf == null || this.recvBuf.Length < this.bufCap) {
-            this.recvBuf = new byte[this.bufCap];
-        }
-        return this.recvBuf;
+        byte[]? rb = this.recvBuf;
+        if (rb != null && rb.Length >= this.bufCap) { return rb; }
+        byte[] fresh = new byte[this.bufCap];
+        this.recvBuf = fresh;
+        return fresh;
+    }
+
+    private string EnsureStrBuf() {
+        string? sb = this.buf;
+        if (sb != null) { return sb; }
+        string fresh = TcpClient.RentRecvBuffer(this.bufCap);
+        this.buf = fresh;
+        return fresh;
     }
 
     public async int Fill() {
         int n = 0;
-        if (this.recvPtr != null) {
+        FramerRecvPtrFn? rp = this.recvPtr;
+        if (rp != null) {
             this.pend.EnsureRoom(this.bufCap);
-            n = await this.recvPtr(this.pend.data + (nint)this.pend.length, this.bufCap);
+            n = await rp(this.pend.data + (nint)this.pend.length, this.bufCap);
             if (n <= 0) {
                 this.closed = true;
                 return 0;
@@ -114,9 +123,10 @@ public class HttpFramer : IDisposable {
             this.pend.SetLength(this.pend.length + n);
             return n;
         }
-        if (this.recvBytes != null) {
+        FramerRecvBytesFn? rbf = this.recvBytes;
+        if (rbf != null) {
             byte[] rb = this.EnsureRecvBuf();
-            n = await this.recvBytes(rb, 0, this.bufCap);
+            n = await rbf(rb, 0, this.bufCap);
             if (n <= 0) {
                 this.closed = true;
                 return 0;
@@ -124,14 +134,15 @@ public class HttpFramer : IDisposable {
             this.pend.WriteBytes(rb, 0, n);
             return n;
         }
-        if (this.recv != null) {
-            if (this.buf == null) { this.buf = TcpClient.RentRecvBuffer(this.bufCap); }
-            n = await this.recv(this.buf, this.bufCap);
+        FramerRecvFn? rf = this.recv;
+        if (rf != null) {
+            string sb = this.EnsureStrBuf();
+            n = await rf(sb, this.bufCap);
             if (n <= 0) {
                 this.closed = true;
                 return 0;
             }
-            this.pend.WriteRaw(this.buf, n);
+            this.pend.WriteRaw(sb, n);
             return n;
         }
         this.pend.EnsureRoom(this.bufCap);
@@ -152,28 +163,31 @@ public class HttpFramer : IDisposable {
         int want = this.bufCap;
         if (want > room) { want = room; }
         int n = 0;
-        if (this.recvPtr != null) {
+        FramerRecvPtrFn? rp = this.recvPtr;
+        if (rp != null) {
             this.pend.EnsureRoom(want);
-            n = await this.recvPtr(this.pend.data + (nint)this.pend.length, want);
+            n = await rp(this.pend.data + (nint)this.pend.length, want);
             if (n <= 0) { this.closed = true; return 0; }
             if (n > room) { return -1; }
             this.pend.SetLength(this.pend.length + n);
             return n;
         }
-        if (this.recvBytes != null) {
+        FramerRecvBytesFn? rbf = this.recvBytes;
+        if (rbf != null) {
             byte[] rb = this.EnsureRecvBuf();
-            n = await this.recvBytes(rb, 0, want);
+            n = await rbf(rb, 0, want);
             if (n <= 0) { this.closed = true; return 0; }
             if (n > room) { return -1; }
             this.pend.WriteBytes(rb, 0, n);
             return n;
         }
-        if (this.recv != null) {
-            if (this.buf == null) { this.buf = TcpClient.RentRecvBuffer(this.bufCap); }
-            n = await this.recv(this.buf, want);
+        FramerRecvFn? rf = this.recv;
+        if (rf != null) {
+            string sb = this.EnsureStrBuf();
+            n = await rf(sb, want);
             if (n <= 0) { this.closed = true; return 0; }
             if (n > room) { return -1; }
-            this.pend.WriteRaw(this.buf, n);
+            this.pend.WriteRaw(sb, n);
             return n;
         }
         this.pend.EnsureRoom(want);
@@ -219,9 +233,10 @@ public class HttpFramer : IDisposable {
         int want = this.bufCap;
         if (want > room) { want = room; }
         int n = 0;
-        if (this.recvPtr != null) {
+        FramerRecvPtrFn? rp = this.recvPtr;
+        if (rp != null) {
             this.pend.EnsureRoom(want);
-            n = await this.recvPtr(this.pend.data + (nint)this.pend.length, want);
+            n = await rp(this.pend.data + (nint)this.pend.length, want);
             if (n <= 0) {
                 this.closed = true;
                 return 0;
@@ -231,9 +246,10 @@ public class HttpFramer : IDisposable {
             if (this.pend.Length() > maxHeaderBytes) { return -431; }
             return n;
         }
-        if (this.recvBytes != null) {
+        FramerRecvBytesFn? rbf = this.recvBytes;
+        if (rbf != null) {
             byte[] rb = this.EnsureRecvBuf();
-            n = await this.recvBytes(rb, 0, want);
+            n = await rbf(rb, 0, want);
             if (n <= 0) {
                 this.closed = true;
                 return 0;
@@ -243,15 +259,16 @@ public class HttpFramer : IDisposable {
             if (this.pend.Length() > maxHeaderBytes) { return -431; }
             return n;
         }
-        if (this.recv != null) {
-            if (this.buf == null) { this.buf = TcpClient.RentRecvBuffer(this.bufCap); }
-            n = await this.recv(this.buf, want);
+        FramerRecvFn? rf = this.recv;
+        if (rf != null) {
+            string sb = this.EnsureStrBuf();
+            n = await rf(sb, want);
             if (n <= 0) {
                 this.closed = true;
                 return 0;
             }
             if (n > room) { return -431; }
-            this.pend.WriteRaw(this.buf, n);
+            this.pend.WriteRaw(sb, n);
             if (this.pend.Length() > maxHeaderBytes) { return -431; }
             return n;
         }
@@ -290,9 +307,10 @@ public class HttpFramer : IDisposable {
         if (room <= 0) { return false; }
         int want = this.bufCap;
         if (want > room) { want = room; }
-        if (this.recvSync != null) {
+        FramerRecvSyncFn? rs = this.recvSync;
+        if (rs != null) {
             this.pend.EnsureRoom(want);
-            int n = this.recvSync(this.pend.data + (nint)this.pend.length, want);
+            int n = rs(this.pend.data + (nint)this.pend.length, want);
             if (n > 0) {
                 this.pend.SetLength(this.pend.length + n);
                 return true;
@@ -302,9 +320,10 @@ public class HttpFramer : IDisposable {
             }
             return false;
         }
-        if (this.recvBytesSync != null) {
+        FramerRecvBytesSyncFn? rbs = this.recvBytesSync;
+        if (rbs != null) {
             byte[] rb = this.EnsureRecvBuf();
-            int n = this.recvBytesSync(rb, 0, want);
+            int n = rbs(rb, 0, want);
             if (n > 0) {
                 this.pend.WriteBytes(rb, 0, n);
                 return true;
@@ -369,12 +388,14 @@ public class HttpFramer : IDisposable {
             int want = this.bufCap;
             if (want > room) { want = room; }
             long raw = 0;
-            if (this.recvSync != null) {
+            FramerRecvSyncFn? rs = this.recvSync;
+            FramerRecvBytesSyncFn? rbs = this.recvBytesSync;
+            if (rs != null) {
                 this.pend.EnsureRoom(want);
-                raw = (long)this.recvSync(this.pend.data + (nint)this.pend.length, want);
-            } else if (this.recvBytesSync != null) {
+                raw = (long)rs(this.pend.data + (nint)this.pend.length, want);
+            } else if (rbs != null) {
                 byte[] rb = this.EnsureRecvBuf();
-                raw = (long)this.recvBytesSync(rb, 0, want);
+                raw = (long)rbs(rb, 0, want);
                 if (raw > 0) {
                     int n = (int)raw;
                     if (measure && this.HeadStartUs == 0) {
@@ -450,33 +471,36 @@ public class HttpFramer : IDisposable {
             int want = this.bufCap;
             if (want > room) { want = room; }
             int n = 0;
-            if (this.recvPtr != null) {
+            FramerRecvPtrFn? rp = this.recvPtr;
+            FramerRecvBytesFn? rbf = this.recvBytes;
+            FramerRecvFn? rf = this.recv;
+            if (rp != null) {
                 this.pend.EnsureRoom(want);
-                n = await this.recvPtr(this.pend.data + (nint)this.pend.length, want);
+                n = await rp(this.pend.data + (nint)this.pend.length, want);
                 if (n <= 0) {
                     this.closed = true;
                     return 0;
                 }
                 if (n > room) { return -431; }
                 this.pend.SetLength(this.pend.length + n);
-            } else if (this.recvBytes != null) {
+            } else if (rbf != null) {
                 byte[] rb = this.EnsureRecvBuf();
-                n = await this.recvBytes(rb, 0, want);
+                n = await rbf(rb, 0, want);
                 if (n <= 0) {
                     this.closed = true;
                     return 0;
                 }
                 if (n > room) { return -431; }
                 this.pend.WriteBytes(rb, 0, n);
-            } else if (this.recv != null) {
-                if (this.buf == null) { this.buf = TcpClient.RentRecvBuffer(this.bufCap); }
-                n = await this.recv(this.buf, want);
+            } else if (rf != null) {
+                string sb = this.EnsureStrBuf();
+                n = await rf(sb, want);
                 if (n <= 0) {
                     this.closed = true;
                     return 0;
                 }
                 if (n > room) { return -431; }
-                this.pend.WriteRaw(this.buf, n);
+                this.pend.WriteRaw(sb, n);
             } else {
                 this.pend.EnsureRoom(want);
                 n = await Socket.RecvOv(this.sock, this.pend.data + (nint)this.pend.length, want);
@@ -824,7 +848,7 @@ public class HttpFramer : IDisposable {
     // 剩余字节当成下一条请求（走私）。等待 LF 的字节同样有上限
     // （8KB）：一条不终止的"长度行"不计入正文限额，若无上限，
     // 单条连接就能把待处理缓冲喂到任意大小。
-    public async int ReadChunkedBody(HttpRequest req, HttpResponse response, int he,
+    public async int ReadChunkedBody(HttpRequest? req, HttpResponse? response, int he,
             int maxBodyBytes) {
         ByteBuffer acc = ByteBuffer.Alloc(4096);
         try {
@@ -918,7 +942,7 @@ public class HttpFramer : IDisposable {
                 req.body = decodedBody;
                 req.bodyLength = decoded;
                 req.contentLength = decoded;
-            } else {
+            } else if (response != null) {
                 response.body = decodedBody;
                 response.bodyBytesLen = decoded;
             }
@@ -970,14 +994,12 @@ public class HttpFramer : IDisposable {
     // 归还接收缓冲区并释放待处理缓冲区。连接关闭时调用；
     // 之后不得再使用本拆包器。
     public void Dispose() {
-        if (this.buf != null) {
-            TcpClient.ReturnRecvBuffer(this.buf, this.bufCap);
+        string? sb = this.buf;
+        if (sb != null) {
+            TcpClient.ReturnRecvBuffer(sb, this.bufCap);
             this.buf = null;
         }
         this.recvBuf = null;
-        if (this.pend != null) {
-            this.pend.Free();
-            this.pend = null;
-        }
+        this.pend.Free();
     }
 }

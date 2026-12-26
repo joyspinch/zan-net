@@ -147,7 +147,7 @@ public class Socket : IDisposable {
         return Socket.Listen(this.handle, 128);
     }
 
-    public Socket Accept() {
+    public Socket? Accept() {
         nint ch = Socket.Accept(this.handle);
         if (ch < 0) { return null; }
         Socket s = new Socket(ch);
@@ -155,7 +155,7 @@ public class Socket : IDisposable {
         return s;
     }
 
-    public async Socket AcceptSocketAsync() {
+    public async Socket? AcceptSocketAsync() {
         nint ch = await Socket.AcceptAsync(this.handle);
         if (ch < 0) { return null; }
         Socket s = new Socket(ch);
@@ -163,7 +163,7 @@ public class Socket : IDisposable {
         return s;
     }
 
-    public async Socket AcceptSocketAsync(CancellationToken cancellation) {
+    public async Socket? AcceptSocketAsync(CancellationToken cancellation) {
         nint ch = await Socket.AcceptAsync(this.handle, cancellation);
         if (ch < 0) { return null; }
         Socket s = new Socket(ch);
@@ -419,7 +419,7 @@ public class Socket : IDisposable {
     // <see cref="ResolveSockAddr"/> 在后台线程解析（不会阻塞
     // 事件循环），字面量 IP 走同步快路径。供 ConnectAsync /
     // SendToAsync 使用。
-    private static async byte[] BuildSockAddrAsync(string ip, int port) {
+    private static async byte[]? BuildSockAddrAsync(string ip, int port) {
         if (ip == "0.0.0.0" || ip == "") {
             return null;
         }
@@ -560,17 +560,17 @@ public class Socket : IDisposable {
     // 可取消的 accept；取消/失败返回 -1。调用方必须保留
     // sock 到 await 完成，随后才能 close。取消通知重复唤醒以覆盖
     // 检查取消状态与 IO 注册之间的竞态；不会 shutdown 监听器。
-    public static async nint AcceptAsync(nint sock, CancellationToken cancellation) {
+    public static async nint AcceptAsync(nint sock, CancellationToken? cancellation) {
         if (sock < 0 || (cancellation != null && cancellation.IsCancellationRequested)) { return -1; }
-        SocketAcceptCancellation state = null;
-        Timer timer = null;
+        SocketAcceptCancellation? state = null;
+        Timer? timer = null;
         try {
             if (cancellation != null) {
                 SocketAcceptCancellation callbackState = new SocketAcceptCancellation(sock, cancellation);
                 state = callbackState;
                 timer = new Timer(10, () => { callbackState.Check(); });
                 if (!timer.Start()) { return -1; }
-                state.Check();
+                callbackState.Check();
             }
             if (cancellation != null && cancellation.IsCancellationRequested) { return -1; }
             if (Pal.Network.SupportsAsyncAcceptOv()) {
@@ -656,7 +656,7 @@ public class Socket : IDisposable {
     // 无法取消，因此截止时间只能由本协程拥有的定时器
     // 观察。套接字留给调用方关闭。
     public static async int ConnectAsync(nint sock, string ip, int port, int timeoutMs) {
-        byte[] addr = await Socket.BuildSockAddrAsync(ip, port);
+        byte[]? addr = await Socket.BuildSockAddrAsync(ip, port);
         if (addr == null) {
             return -1;
         }
@@ -950,7 +950,7 @@ public class Socket : IDisposable {
     // 非阻塞套接字。主机名通过异步 DNS 解析（<see
     // cref="BuildSockAddrAsync"/>），不会阻塞事件循环。
     public static async int SendToAsync(nint sock, string data, int len, string ip, int port) {
-        byte[] addr = await Socket.BuildSockAddrAsync(ip, port);
+        byte[]? addr = await Socket.BuildSockAddrAsync(ip, port);
         if (addr == null) { return -1; }
         await Socket.WriteReady(sock);
         return SysSendTo(sock, data, len, 0, addr, addr.Length);

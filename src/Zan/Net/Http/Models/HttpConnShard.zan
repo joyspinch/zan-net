@@ -23,8 +23,8 @@ namespace Zan.Net.Http;
 // 运行同一份代码，两者不会产生偏差。
 internal class HttpConnShard {
     public HashSet<nint> sockets;
-    public Dictionary<nint, string> socketIps;
-    public Dictionary<string, int> ipCounts;
+    public Dictionary<nint, string>? socketIps;
+    public Dictionary<string, int>? ipCounts;
 
     public HttpConnShard() {
         this.sockets = new HashSet<nint>();

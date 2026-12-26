@@ -6,7 +6,7 @@ public class PingReply {
     // 应答状态。
     public PingStatus status;
     // 应答方地址（Windows 取自应答，可能异于请求串）。
-    public string address;
+    public string address = "";
     // 往返时间（毫秒）。
     public int roundtripTime;
     // 应答携带的数据字节数。
@@ -16,5 +16,5 @@ public class PingReply {
     public bool IsSuccess() { return status == PingStatus.Success; }
 
     // 主动释放 reply 持有的文本。
-    public void Dispose() { address = null; }
+    public void Dispose() { address = ""; }
 }

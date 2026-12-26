@@ -5,18 +5,18 @@ namespace Zan.Net.Http.Client;
 
 public class PooledHttpConnection {
     public TcpClient conn;
-    public TlsStream tls;
-    public TlsContext ctx;
-    public HttpFramer framer;
-    public HttpDeadlineToken deadlineWatch;
+    public TlsStream? tls;
+    public TlsContext? ctx;
+    public HttpFramer? framer;
+    public HttpDeadlineToken? deadlineWatch;
     public long createdAtUs;
     public long lastUsedAtUs;
     public int totalRequests;
     // Guard repeated returns until this channel is rented again.
     internal bool returnedToPool;
-    private byte[] reqScratch;
+    private byte[]? reqScratch;
 
-    public PooledHttpConnection(TcpClient conn, TlsStream tls, TlsContext ctx, HttpFramer framer) {
+    public PooledHttpConnection(TcpClient conn, TlsStream? tls, TlsContext? ctx, HttpFramer? framer) {
         this.conn = conn;
         this.tls = tls;
         this.ctx = ctx;
@@ -29,11 +29,12 @@ public class PooledHttpConnection {
     }
 
     public byte[] EnsureReqScratch(int needed) {
-        if (this.reqScratch == null || this.reqScratch.Length < needed) {
-            int cap = needed < 512 ? 512 : needed;
-            this.reqScratch = new byte[cap];
-        }
-        return this.reqScratch;
+        byte[]? rs = this.reqScratch;
+        if (rs != null && rs.Length >= needed) { return rs; }
+        int cap = needed < 512 ? 512 : needed;
+        byte[] fresh = new byte[cap];
+        this.reqScratch = fresh;
+        return fresh;
     }
 
     public bool IsExpired(long idleTimeoutUs, long maxLifetimeUs) {
@@ -51,13 +52,15 @@ public class PooledHttpConnection {
     }
 
     public bool IsHealthyBase() {
-        if (this.conn == null || !this.conn.IsConnected()) {
+        if (!this.conn.IsConnected()) {
             return false;
         }
-        if (this.framer != null && this.framer.Closed()) {
+        HttpFramer? fr = this.framer;
+        if (fr != null && fr.Closed()) {
             return false;
         }
-        if (this.tls != null && !this.tls.IsConnected()) {
+        TlsStream? ts = this.tls;
+        if (ts != null && !ts.IsConnected()) {
             return false;
         }
         if (this.conn.GetSocket() < 0) {
@@ -89,24 +92,25 @@ public class PooledHttpConnection {
     }
 
     public void Dispose() {
-        if (this.deadlineWatch != null) {
-            HttpDeadline.Disarm(this.deadlineWatch);
+        HttpDeadlineToken? dw = this.deadlineWatch;
+        if (dw != null) {
+            HttpDeadline.Disarm(dw);
             this.deadlineWatch = null;
         }
-        if (this.framer != null) {
-            this.framer.Dispose();
+        HttpFramer? fr = this.framer;
+        if (fr != null) {
+            fr.Dispose();
             this.framer = null;
         }
-        if (this.tls != null) {
-            this.tls.Close();
+        TlsStream? ts = this.tls;
+        if (ts != null) {
+            ts.Close();
             this.tls = null;
         }
-        if (this.conn != null) {
-            this.conn.Close();
-            this.conn = null;
-        }
-        if (this.ctx != null) {
-            this.ctx.Free();
+        this.conn.Close();
+        TlsContext? c = this.ctx;
+        if (c != null) {
+            c.Free();
             this.ctx = null;
         }
         this.reqScratch = null;

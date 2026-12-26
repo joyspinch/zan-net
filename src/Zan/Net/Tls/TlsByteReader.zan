@@ -58,7 +58,7 @@ public class TlsByteReader {
         return v;
     }
 
-    public byte[] ReadBytes(int count) {
+    public byte[]? ReadBytes(int count) {
         if (count < 0 || !this.Has(count)) { return null; }
         byte[] b = new byte[count];
         for (int i = 0; i < count; i = i + 1) {

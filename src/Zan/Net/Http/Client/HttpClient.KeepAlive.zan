@@ -5,14 +5,17 @@ namespace Zan.Net.Http.Client;
 
 public partial class HttpClient {
     private async HttpResponse RequestPooledAsync(string method, string path, string body, bool json) {
-        HttpConnectionPool requestPool = this.pool;
+        HttpConnectionPool? requestPool = this.pool;
+        if (requestPool == null) {
+            return await this.RequestUnpooledAsync(method, path, body, json);
+        }
         bool retryStale = method == "GET" || method == "HEAD";
         while (true) {
             bool hasPermit = false;
-            PooledHttpConnection channel = requestPool.TryRentOrPermitSync(out hasPermit, retryStale);
-            if (channel == null && !hasPermit) {
+            PooledHttpConnection? chOpt = requestPool.TryRentOrPermitSync(out hasPermit, retryStale);
+            if (chOpt == null && !hasPermit) {
                 try {
-                    channel = await requestPool.RentOrPermitAsync(this.ConnectBudget());
+                    chOpt = await requestPool.RentOrPermitAsync(this.ConnectBudget());
                 } catch (HttpRequestException e) {
                     // A pool wait timeout may fall back to a one-shot request.
                     if (requestPool.AllowsOverflow()) {
@@ -21,17 +24,18 @@ public partial class HttpClient {
                     throw e;
                 }
             }
-            bool reused = channel != null;
+            bool reused = chOpt != null;
             if (!reused) {
                 try {
-                    channel = await this.OpenChannel(true);
+                    chOpt = await this.OpenChannel(true);
                 } finally {
-                    if (channel == null) { requestPool.ReleasePermit(); }
+                    if (chOpt == null) { requestPool.ReleasePermit(); }
                 }
-                if (channel == null) { this.FailConnect(); }
             }
+            if (chOpt == null) { this.FailConnect(); throw new HttpRequestException("connect failed"); }
+            PooledHttpConnection channel = chOpt;
 
-            HttpDeadlineToken watch = null;
+            HttpDeadlineToken? watch = null;
             bool keep = false;
             try {
                 string req = this.BuildRequest(method, path, body, false, json);
@@ -42,15 +46,16 @@ public partial class HttpClient {
                 int reqLen = req.Length;
                 byte[] reqBytes = new byte[reqLen];
                 if (reqLen > 0) { Buffer.CopyString(req, 0, reqBytes, 0, reqLen); }
-                if (channel.tls != null) {
-                    long syncRes = channel.tls.TrySendBytesSyncRaw(reqBytes, 0, reqLen);
+                TlsStream? ts = channel.tls;
+                if (ts != null) {
+                    long syncRes = ts.TrySendBytesSyncRaw(reqBytes, 0, reqLen);
                     if (syncRes >= 0L) {
                         sent = (int)syncRes;
                     } else if (syncRes == -1L) {
                         sent = -1;
                     } else {
                         int alreadyEnc = (int)((-syncRes) - 2L);
-                        int remSent = await channel.tls.SendBytesAsync(
+                        int remSent = await ts.SendBytesAsync(
                             reqBytes, alreadyEnc, reqLen - alreadyEnc);
                         sent = remSent >= 0 ? reqLen : -1;
                     }
@@ -66,19 +71,20 @@ public partial class HttpClient {
                         sent = -1;
                     }
                 }
-                HttpResponse resp = null;
+                HttpResponse? resp = null;
+                HttpFramer? fr = channel.framer;
                 if (sent != reqLen) {
                     if (HttpDeadline.Expired(watch)) { this.FailTimeout(); }
                     if (!reused || !retryStale) { throw new HttpRequestException("request write failed"); }
-                } else {
-                    resp = await this.ReadFramedResponse(channel.framer, path, method, watch, false);
+                } else if (fr != null) {
+                    resp = await this.ReadFramedResponse(fr, path, method, watch, false);
                 }
                 if (resp == null) {
                     // Preserve the single stale-idle replay for GET/HEAD only.
-                    if (!reused || !retryStale) { this.FailMissingResponse(watch); }
+                    if (!reused || !retryStale) { this.FailMissingResponse(watch); throw new HttpRequestException("missing response"); }
                 } else {
                     keep = HttpClient.CanReuseResponse(resp, method)
-                        && channel.framer.Pending() == 0;
+                        && (fr == null || fr.Pending() == 0);
                     return resp;
                 }
             } finally {
