@@ -47,6 +47,7 @@ public class Http2ServerConnection : IDisposable {
     private HpackHeader respLenH;
     private long lastStreamTask;
     private StringBuilder rawHeadersSb;
+    private string prevRawHeaders;
     private static string[] SmallLenStrs;
     public int maxHeaderBytes = 65536;
     public int maxRequestBytes = 8388608;
@@ -314,8 +315,10 @@ public class Http2ServerConnection : IDisposable {
                         return 0;
                     }
                 }
-                // 异步路由或发送缓冲满/大响应：将 sreq 所有权移交异步流并清空复用槽
+                // 异步路由或发送缓冲满/大响应：将 sreq 所有权移交异步流并清空复用槽；
+                // 若 syncResp 来自连接级复用槽，克隆为独立实例后再交由异步流发送。
                 this.syncReq = null;
+                HttpResponse asyncResp = syncHandled ? Http2ServerConnection.CloneResponse(syncResp) : null;
                 Http2ServerStream fstream = null;
                 lock (this.pendingStreams) {
                     if (this.pendingStreams.Count >= this.maxConcurrentStreams) { throw new IOException("HTTP2 active stream limit"); }
@@ -325,7 +328,7 @@ public class Http2ServerConnection : IDisposable {
                     fstream.complete = true;
                     this.pendingStreams.Add(fstream);
                 }
-                this.lastStreamTask = Task.Spawn(this.ProcessAndRespondStreamAsync(fstream, syncHandled ? syncResp : null));
+                this.lastStreamTask = Task.Spawn(this.ProcessAndRespondStreamAsync(fstream, asyncResp));
                 return 0;
             }
             HttpRequest req = this.BuildRequestCount(this.reqHeadersScratch, hdrCount, null);
@@ -532,7 +535,7 @@ public class Http2ServerConnection : IDisposable {
             string hval = h.value;
             if (hname == ":method") { req.method = hval; }
             else if (hname == ":path") {
-                int q = hval.IndexOf("?");
+                int q = Buffer.IndexOf(hval, 0, hval.Length, (byte)63);
                 req.path = q >= 0 ? hval.Substring(0, q) : hval;
                 req.queryString = q >= 0 ? hval.Substring(q + 1) : "";
             } else if (hname == ":authority") { req.host = hval; raw.Append("host: "); raw.Append(hval); raw.Append("\r\n"); }
@@ -548,8 +551,34 @@ public class Http2ServerConnection : IDisposable {
                 raw.Append(hname); raw.Append(": "); raw.Append(hval); raw.Append("\r\n");
             }
         }
-        req.rawHeaders = raw.Length > 0 ? raw.ToString() : "";
+        int rawLen = raw.Length;
+        if (rawLen == 0) {
+            req.rawHeaders = "";
+        } else if (this.prevRawHeaders != null && rawLen == this.prevRawHeaders.Length
+                   && new StringView(raw.BufferPtr(), rawLen).Equals(this.prevRawHeaders)) {
+            req.rawHeaders = this.prevRawHeaders;
+        } else {
+            string s = raw.ToString();
+            this.prevRawHeaders = s;
+            req.rawHeaders = s;
+        }
         return req;
+    }
+    private static HttpResponse CloneResponse(HttpResponse src) {
+        if (src == null) { return null; }
+        HttpResponse copy = new HttpResponse();
+        copy.statusCode = src.statusCode;
+        copy.statusText = src.statusText;
+        copy.contentType = src.contentType;
+        copy.body = src.body;
+        copy.bodyBytes = src.bodyBytes;
+        copy.bodyBytesLen = src.bodyBytesLen;
+        if (src.headers != null && src.headers.Count > 0) {
+            for (int i = 0; i < src.headers.Count; i = i + 1) {
+                copy.headers.Add(src.headers[i]);
+            }
+        }
+        return copy;
     }
     private async void ProcessAndRespondStreamAsync(Http2ServerStream stream, HttpResponse precomputed = null) {
         int status = 0;

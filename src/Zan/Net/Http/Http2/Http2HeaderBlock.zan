@@ -161,13 +161,6 @@ public class Http2HeaderBlock {
     private static bool IsValidAuthority(string value) {
         if (value == null || value.Length == 0) { return false; }
         int len = value.Length;
-        for (int i = 0; i < len; i = i + 1) {
-            int c = value[i] & 255;
-            // 拒绝空白、控制符、非 ASCII、userinfo(@)、路径/查询/片段/反斜杠(/ ? # \)
-            if (c <= 32 || c >= 127 || c == 64 || c == 47 || c == 63 || c == 35 || c == 92) {
-                return false;
-            }
-        }
         if ((value[0] & 255) == 91) {
             int closeIdx = -1;
             for (int i = 1; i < len; i = i + 1) {
@@ -184,7 +177,10 @@ public class Http2HeaderBlock {
         int colonIdx = -1;
         for (int i = 0; i < len; i = i + 1) {
             int c = value[i] & 255;
-            if (c == 91 || c == 93) { return false; }
+            // 拒绝空白、控制符、非 ASCII、userinfo(@)、路径/查询/片段/反斜杠(/ ? # \)、方括号([ ])
+            if (c <= 32 || c >= 127 || c == 64 || c == 47 || c == 63 || c == 35 || c == 92 || c == 91 || c == 93) {
+                return false;
+            }
             if (c == 58) {
                 if (colonIdx >= 0 || i == 0) { return false; }
                 colonIdx = i;
@@ -223,29 +219,24 @@ public class Http2HeaderBlock {
             }
             string hn = h.name;
             int nlen = hn.Length;
-            for (int k = 0; k < nlen; k = k + 1) {
-                int nc = hn[k] & 255;
-                if (nc == 0 || (nc >= 65 && nc <= 90)) { throw new IOException("Invalid HTTP2 header name"); }
-            }
             string hv = h.value;
             int vlen = hv.Length;
-            for (int j = 0; j < vlen; j = j + 1) {
-                int c = hv[j] & 255;
-                if (c == 0 || c == 10 || c == 13 || c == 127 || (c < 32 && c != 9)) { throw new IOException("Invalid HTTP2 header value"); }
-            }
-            if (vlen > 0 && ((hv[0] & 255) <= 32 || (hv[vlen - 1] & 255) <= 32)) { throw new IOException("HTTP2 header whitespace"); }
-            if ((hn[0] & 255) == 58) {
+            int firstCh = hn[0] & 255;
+            if (firstCh == 58) {
                 if (regular) { throw new IOException("Invalid HTTP2 pseudo-header order"); }
+                if (vlen > 0 && ((hv[0] & 255) <= 32 || (hv[vlen - 1] & 255) <= 32)) { throw new IOException("HTTP2 header whitespace"); }
                 if (request && hn == ":method") {
                     if (method) { throw new IOException("Invalid HTTP2 pseudo-header order"); }
-                    if (!Http2HeaderBlock.Token(hv) || hv == "CONNECT") { throw new IOException("Unsupported HTTP2 method"); }
+                    if (hv != "GET" && hv != "POST" && hv != "PUT" && hv != "DELETE" && hv != "HEAD" && hv != "PATCH" && hv != "OPTIONS") {
+                        if (!Http2HeaderBlock.Token(hv) || hv == "CONNECT") { throw new IOException("Unsupported HTTP2 method"); }
+                    }
                     method = true;
                     methodVal = hv;
                 } else if (request && hn == ":path") {
                     if (path) { throw new IOException("Invalid HTTP2 pseudo-header order"); }
                     if (hv == "*") {
                         starPath = true;
-                    } else if (!hv.StartsWith("/")) {
+                    } else if (vlen == 0 || (hv[0] & 255) != 47) {
                         throw new IOException("Invalid HTTP2 path");
                     }
                     for (int j = 0; j < vlen; j = j + 1) {
@@ -270,7 +261,20 @@ public class Http2HeaderBlock {
                 } else { throw new IOException("Unknown HTTP2 pseudo-header"); }
             } else {
                 regular = true;
-                if (!Http2HeaderBlock.Token(hn)) { throw new IOException("Invalid HTTP2 field name"); }
+                // 单遍校验合法小写 HTTP token 字符（RFC 9110/9113：禁止大写、NUL 与非 tchar）
+                for (int k = 0; k < nlen; k = k + 1) {
+                    int c = hn[k] & 255;
+                    if (!((c >= 97 && c <= 122) || (c >= 48 && c <= 57) || c == 45 || c == 95 || c == 46
+                        || c == 33 || c == 35 || c == 36 || c == 37 || c == 38 || c == 39 || c == 42
+                        || c == 43 || c == 94 || c == 96 || c == 124 || c == 126)) {
+                        throw new IOException("Invalid HTTP2 field name");
+                    }
+                }
+                for (int j = 0; j < vlen; j = j + 1) {
+                    int c = hv[j] & 255;
+                    if (c == 0 || c == 10 || c == 13 || c == 127 || (c < 32 && c != 9)) { throw new IOException("Invalid HTTP2 header value"); }
+                }
+                if (vlen > 0 && ((hv[0] & 255) <= 32 || (hv[vlen - 1] & 255) <= 32)) { throw new IOException("HTTP2 header whitespace"); }
                 if (hn == "connection" || hn == "proxy-connection" || hn == "keep-alive" || hn == "transfer-encoding" || hn == "upgrade"
                     || (hn == "te" && (!request || hv != "trailers"))) { throw new IOException("HTTP2 connection specific header"); }
                 if (hn == "content-length") {
