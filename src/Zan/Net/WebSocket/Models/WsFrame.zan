@@ -423,10 +423,63 @@ public class WsFrame {
         return frame != null && frame.IsValidControlPayload();
     }
 
+    public static bool ValidUtf8Bytes(byte[] buf, int offset, int len) {
+        if (buf == null || offset < 0 || len < 0 || offset > buf.Length || len > buf.Length - offset) {
+            return false;
+        }
+        int i = offset;
+        int end = offset + len;
+        while (i < end) {
+            while (i + 8 <= end) {
+                int mask = (buf[i] | buf[i + 1] | buf[i + 2] | buf[i + 3]
+                    | buf[i + 4] | buf[i + 5] | buf[i + 6] | buf[i + 7]) & 128;
+                if (mask != 0) { break; }
+                i = i + 8;
+            }
+            if (i >= end) { break; }
+            int b0 = buf[i] & 255;
+            if (b0 <= 0x7f) { i = i + 1; continue; }
+            if (b0 >= 0xc2 && b0 <= 0xdf) {
+                if (i + 1 >= end) { return false; }
+                int b1 = buf[i + 1] & 255;
+                if (b1 < 0x80 || b1 > 0xbf) { return false; }
+                i = i + 2; continue;
+            }
+            if (b0 >= 0xe0 && b0 <= 0xef) {
+                if (i + 2 >= end) { return false; }
+                int b1 = buf[i + 1] & 255; int b2 = buf[i + 2] & 255;
+                if (b2 < 0x80 || b2 > 0xbf
+                    || (b0 == 0xe0 && b1 < 0xa0)
+                    || (b0 == 0xed && b1 > 0x9f)
+                    || b1 < 0x80 || b1 > 0xbf) { return false; }
+                i = i + 3; continue;
+            }
+            if (b0 >= 0xf0 && b0 <= 0xf4) {
+                if (i + 3 >= end) { return false; }
+                int b1 = buf[i + 1] & 255; int b2 = buf[i + 2] & 255;
+                int b3 = buf[i + 3] & 255;
+                if (b2 < 0x80 || b2 > 0xbf || b3 < 0x80 || b3 > 0xbf
+                    || (b0 == 0xf0 && b1 < 0x90)
+                    || (b0 == 0xf4 && b1 > 0x8f)
+                    || b1 < 0x80 || b1 > 0xbf) { return false; }
+                i = i + 4; continue;
+            }
+            return false;
+        }
+        return true;
+    }
+
     public static bool ValidUtf8(string text, int len) {
         if (text == null || len < 0 || len > text.Length) { return false; }
         int i = 0;
         while (i < len) {
+            while (i + 8 <= len) {
+                int mask = (text[i] | text[i + 1] | text[i + 2] | text[i + 3]
+                    | text[i + 4] | text[i + 5] | text[i + 6] | text[i + 7]) & 128;
+                if (mask != 0) { break; }
+                i = i + 8;
+            }
+            if (i >= len) { break; }
             int b0 = text[i] & 255;
             if (b0 <= 0x7f) { i = i + 1; continue; }
             if (b0 >= 0xc2 && b0 <= 0xdf) {

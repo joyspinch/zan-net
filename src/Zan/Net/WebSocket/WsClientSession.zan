@@ -53,6 +53,18 @@ internal class WsClientSession {
     public int LastOpcode() { return this.lastOpcode; }
     public int LastLength() { return this.lastLen; }
 
+    private bool TryAcquireSendSync(out bool stillConnected) {
+        lock (this.sync) {
+            stillConnected = this.connected;
+            if (!this.connected) { return false; }
+            if (!this.sendBusy) {
+                this.sendBusy = true;
+                return true;
+            }
+            return false;
+        }
+    }
+
     private async bool AcquireSend() {
         AsyncGate? waiter = null;
         lock (this.sync) {
@@ -117,8 +129,12 @@ internal class WsClientSession {
     }
 
     private async bool SendRawMasked(int opcode, string? payload, byte[]? payloadBytes, int payloadOff, int len) {
-        bool acquired = await this.AcquireSend();
-        if (!acquired) { return false; }
+        bool stillConnected = false;
+        if (!this.TryAcquireSendSync(out stillConnected)) {
+            if (!stillConnected) { return false; }
+            bool acquired = await this.AcquireSend();
+            if (!acquired) { return false; }
+        }
         WsReader? owner = null;
         try {
             TcpClient? tcp = null;
@@ -242,6 +258,24 @@ internal class WsClientSession {
         WsReader? input = this.AcquireReceive();
         if (input == null) { return ""; }
         try {
+            if (this.assembler.opcode < 0 && this.IsConnected()) {
+                int total = input.FrameSize();
+                while (total < 0) {
+                    if (total == -2 || total == -3) { this.CloseNow(); return ""; }
+                    int n = await input.FillMore(timeoutMs);
+                    if (!this.IsConnected()) { return ""; }
+                    if (n == 0) { this.CloseNow(); return ""; }
+                    if (n < 0) { return ""; }
+                    total = input.FrameSize();
+                }
+                int fastOp = 0;
+                string fastMsg = "";
+                if (input.TryTakeFastMessage(total, false, out fastOp, out fastMsg)) {
+                    this.lastOpcode = fastOp;
+                    this.lastLen = fastMsg.Length;
+                    return fastMsg;
+                }
+            }
             bool ready = await this.Receive(input, timeoutMs);
             return ready ? this.assembler.Complete() : "";
         } catch (Exception e) {

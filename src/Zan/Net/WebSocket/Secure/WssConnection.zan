@@ -75,7 +75,7 @@ public class WssConnection : IDisposable {
         if (encoded == null || frameLen <= 0) { return -1; }
         AsyncRwLock lk = this.sendLock;
         if (lk == null) { return -1; }
-        await lk.EnterWrite();
+        if (!lk.TryEnterWrite()) { await lk.EnterWrite(); }
         try {
             if (this.stream == null) { return -1; }
             return await this.SendEncodedLockedAsync(encoded, frameLen);
@@ -150,7 +150,7 @@ public class WssConnection : IDisposable {
         if (len < 0) { return -1; }
         AsyncRwLock lk = this.sendLock;
         if (lk == null) { return -1; }
-        await lk.EnterWrite();
+        if (!lk.TryEnterWrite()) { await lk.EnterWrite(); }
         try {
             if (this.stream == null) { return -1; }
             int hlen = WsFrame.HeaderLen(len);
@@ -170,7 +170,7 @@ public class WssConnection : IDisposable {
         if (len < 0) { return -1; }
         AsyncRwLock lk = this.sendLock;
         if (lk == null) { return -1; }
-        await lk.EnterWrite();
+        if (!lk.TryEnterWrite()) { await lk.EnterWrite(); }
         try {
             if (this.stream == null) { return -1; }
             int hlen = WsFrame.HeaderLen(len);
@@ -184,6 +184,16 @@ public class WssConnection : IDisposable {
         } finally {
             lk.ExitWrite();
         }
+    }
+
+    internal async int SendTextWithOpcodeAsync(int opcode, string data, int len) {
+        if (!this.connected || data == null || len < 0) { return -1; }
+        return await this.SendRawTextFrameAsync(opcode, data, len);
+    }
+
+    internal async int SendPongAsync(string payload, int len) {
+        if (!this.connected || len < 0) { return -1; }
+        return await this.SendRawTextFrameAsync(WsOpcode.Pong, payload, len);
     }
 
     // 异步发送文本帧（RFC 6455 Opcode 1）：零 text.ToBytes() / 零 WsFrame 中间分配

@@ -139,6 +139,7 @@ public class WssServer : IDisposable {
         while (this.running) {
             nint clientSock = await this.listener.AcceptAsync();
             if (clientSock >= 0) {
+                Socket.SetNoDelay(clientSock);
                 if (!this.TryAcquireConnectionSlot()) {
                     // 与 HttpServer/HttpsServer 同闸：超限直接挂断。
                     Socket.Close(clientSock);
@@ -321,50 +322,54 @@ public class WssServer : IDisposable {
                 }
                 if (!conn.connected) { break; }
 
-                WsFrame frame = reader.TakeFrame(total);
+                int msgOpcode = 0;
+                string message = null;
+                if (asm.opcode < 0 && reader.TryTakeFastMessage(total, true, out msgOpcode, out message)) {
+                    // 单帧快路径命中：已就地 SIMD 去掩码并完成 UTF-8 校验，免 WsFrame/payload/Assembler 分配。
+                } else {
+                    WsFrame frame = reader.TakeFrame(total);
 
-                // RFC 6455 入站帧门禁：统一复用公共校验，包含 RSV、掩码、
-                // 控制帧边界、保留 opcode 与 Close code/reason UTF-8。
-                if (!WsFrame.ValidInbound(frame, true)) {
-                    byte[] enc = WsFrame.CloseFrameWithCode(1002).Encode();
-                    int _v = await conn.SendEncodedAsync(enc, 4);
-                    conn.connected = false;
-                    break;
-                }
-                if (frame.opcode == WsOpcode.Ping) {
-                    // §5.5.3：Pong 原样带回 Ping 的应用数据。
-                    WsFrame pong = WsFrame.RawFrame(WsOpcode.Pong, frame.payload, frame.payloadLen);
-                    byte[] encoded = pong.Encode();
-                    int _p = await conn.SendEncodedAsync(encoded, WsFrame.HeaderLen(frame.payloadLen) + frame.payloadLen);
-                    continue;
-                }
-                if (frame.opcode == WsOpcode.Pong) { continue; }
-                if (frame.opcode == WsOpcode.Close) {
-                    WsFrame closeResp = WsFrame.CloseFrame();
-                    byte[] encoded = closeResp.Encode();
-                    int _c = await conn.SendEncodedAsync(encoded, 2);
-                    conn.connected = false;
-                    break;
-                }
-                // 数据帧：分片消息在 fin 时整条交付——此前 continuation
-                // 帧被静默丢弃。
-                int feed = asm.Feed(frame);
-                if (feed < 0) {
-                    byte[] enc = WsFrame.CloseFrameWithCode(feed == -2 ? 1009 : 1002).Encode();
-                    int _v = await conn.SendEncodedAsync(enc, 4);
-                    conn.connected = false;
-                    break;
-                }
-                if (feed == 0) { continue; }
-                if (!asm.ValidComplete()) {
-                    byte[] encUtf = WsFrame.CloseFrameWithCode(1007).Encode();
-                    int _u = await conn.SendEncodedAsync(encUtf, 4);
-                    conn.connected = false;
-                    break;
-                }
+                    // RFC 6455 入站帧门禁：统一复用公共校验，包含 RSV、掩码、
+                    // 控制帧边界、保留 opcode 与 Close code/reason UTF-8。
+                    if (!WsFrame.ValidInbound(frame, true)) {
+                        byte[] enc = WsFrame.CloseFrameWithCode(1002).Encode();
+                        int _v = await conn.SendEncodedAsync(enc, 4);
+                        conn.connected = false;
+                        break;
+                    }
+                    if (frame.opcode == WsOpcode.Ping) {
+                        // §5.5.3：Pong 原样带回 Ping 的应用数据（复用 sendScratch 零临时分配）。
+                        int _p = await conn.SendPongAsync(frame.payload, frame.payloadLen);
+                        continue;
+                    }
+                    if (frame.opcode == WsOpcode.Pong) { continue; }
+                    if (frame.opcode == WsOpcode.Close) {
+                        WsFrame closeResp = WsFrame.CloseFrame();
+                        byte[] encoded = closeResp.Encode();
+                        int _c = await conn.SendEncodedAsync(encoded, 2);
+                        conn.connected = false;
+                        break;
+                    }
+                    // 数据帧：分片消息在 fin 时整条交付——此前 continuation
+                    // 帧被静默丢弃。
+                    int feed = asm.Feed(frame);
+                    if (feed < 0) {
+                        byte[] enc = WsFrame.CloseFrameWithCode(feed == -2 ? 1009 : 1002).Encode();
+                        int _v = await conn.SendEncodedAsync(enc, 4);
+                        conn.connected = false;
+                        break;
+                    }
+                    if (feed == 0) { continue; }
+                    if (!asm.ValidComplete()) {
+                        byte[] encUtf = WsFrame.CloseFrameWithCode(1007).Encode();
+                        int _u = await conn.SendEncodedAsync(encUtf, 4);
+                        conn.connected = false;
+                        break;
+                    }
 
-                int msgOpcode = asm.MessageOpcode();
-                string message = asm.Complete();
+                    msgOpcode = asm.MessageOpcode();
+                    message = asm.Complete();
+                }
                 string response = null;
                 try {
                     if (this.contextHandler != null) {
@@ -387,11 +392,7 @@ public class WssServer : IDisposable {
                         conn.connected = false;
                         break;
                     }
-                    int respLen = response.Length;
-                    WsFrame respFrame = WsFrame.BinaryFrame(response, respLen);
-                    respFrame.opcode = msgOpcode;
-                    byte[] respEnc = respFrame.Encode();
-                    int sent = await conn.SendEncodedAsync(respEnc, WsFrame.HeaderLen(respLen) + respLen);
+                    int sent = await conn.SendTextWithOpcodeAsync(msgOpcode, response, response.Length);
                     if (sent < 0) { conn.connected = false; }
                 }
             }

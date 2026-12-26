@@ -269,53 +269,59 @@ public class WebSocketServer : IDisposable {
             }
             if (!conn.connected) { return; }
 
-            WsFrame frame = reader.TakeFrame(total);
+            string message = null;
+            int fastOp = 0;
+            if (asm.opcode < 0 && reader.TryTakeFastMessage(total, true, out fastOp, out message)) {
+                // 单帧快路径命中：已就地 SIMD 去掩码并完成 UTF-8 校验，免 WsFrame/payload/Assembler 分配。
+            } else {
+                WsFrame frame = reader.TakeFrame(total);
 
-            // RFC 6455 §5.1: 客户端至服务端的数据帧必须进行掩码处理
-            if (!WsFrame.ValidInbound(frame, true)) {
-                byte[] enc = WsFrame.CloseFrameWithCode(1002).Encode();
-                int _v = await conn.SendEncodedAsync(enc, 4);
-                conn.connected = false;
-                return;
-            }
+                // RFC 6455 §5.1: 客户端至服务端的数据帧必须进行掩码处理
+                if (!WsFrame.ValidInbound(frame, true)) {
+                    byte[] enc = WsFrame.CloseFrameWithCode(1002).Encode();
+                    int _v = await conn.SendEncodedAsync(enc, 4);
+                    conn.connected = false;
+                    return;
+                }
 
-            if (frame.opcode == WsOpcode.Ping) {
-                // RFC 6455 §5.5.3: 回显 Pong 帧并带回相同应用数据（复用 sendScratch 零临时分配）
-                int _p = await conn.SendPongAsync(frame.payload, frame.payloadLen);
-                continue;
-            }
-            if (frame.opcode == WsOpcode.Pong) {
-                continue;
-            }
-            if (frame.opcode == WsOpcode.Close) {
-                // RFC 6455 §5.5.1 关闭帧状态码及原因 UTF-8 / NUL 校验
-                int closeCode = WsHandshake.IsValidClosePayload(frame.payload, frame.payloadLen) ? 1000 : 1002;
-                WsFrame closeResp = WsFrame.CloseFrameWithCode(closeCode);
-                byte[] enc = closeResp.Encode();
-                int _c = await conn.SendEncodedAsync(enc, 4);
-                conn.connected = false;
-                return;
-            }
+                if (frame.opcode == WsOpcode.Ping) {
+                    // RFC 6455 §5.5.3: 回显 Pong 帧并带回相同应用数据（复用 sendScratch 零临时分配）
+                    int _p = await conn.SendPongAsync(frame.payload, frame.payloadLen);
+                    continue;
+                }
+                if (frame.opcode == WsOpcode.Pong) {
+                    continue;
+                }
+                if (frame.opcode == WsOpcode.Close) {
+                    // RFC 6455 §5.5.1 关闭帧状态码及原因 UTF-8 / NUL 校验
+                    int closeCode = WsHandshake.IsValidClosePayload(frame.payload, frame.payloadLen) ? 1000 : 1002;
+                    WsFrame closeResp = WsFrame.CloseFrameWithCode(closeCode);
+                    byte[] enc = closeResp.Encode();
+                    int _c = await conn.SendEncodedAsync(enc, 4);
+                    conn.connected = false;
+                    return;
+                }
 
-            // 数据帧分片与重组
-            int feed = asm.Feed(frame);
-            if (feed < 0) {
-                byte[] enc = WsFrame.CloseFrameWithCode(feed == -2 ? 1009 : 1002).Encode();
-                int _v = await conn.SendEncodedAsync(enc, 4);
-                conn.connected = false;
-                return;
-            }
-            if (feed == 0) { continue; } // 分片未完，等待下一个 continuation 帧
+                // 数据帧分片与重组
+                int feed = asm.Feed(frame);
+                if (feed < 0) {
+                    byte[] enc = WsFrame.CloseFrameWithCode(feed == -2 ? 1009 : 1002).Encode();
+                    int _v = await conn.SendEncodedAsync(enc, 4);
+                    conn.connected = false;
+                    return;
+                }
+                if (feed == 0) { continue; } // 分片未完，等待下一个 continuation 帧
 
-            if (!asm.ValidComplete()) {
-                // 文本帧包含畸形 UTF-8 字符
-                byte[] encUtf = WsFrame.CloseFrameWithCode(1007).Encode();
-                int _u = await conn.SendEncodedAsync(encUtf, 4);
-                conn.connected = false;
-                return;
-            }
+                if (!asm.ValidComplete()) {
+                    // 文本帧包含畸形 UTF-8 字符
+                    byte[] encUtf = WsFrame.CloseFrameWithCode(1007).Encode();
+                    int _u = await conn.SendEncodedAsync(encUtf, 4);
+                    conn.connected = false;
+                    return;
+                }
 
-            string message = asm.Complete();
+                message = asm.Complete();
+            }
             string reply = null;
 
             try {

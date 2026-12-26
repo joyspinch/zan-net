@@ -10,6 +10,7 @@ public class WsReader {
     private object receiveSync;
     private bool stopped;
     private bool readBusy;
+    private bool nonBlocking;
     private int activeSends;
     private bool transportClosing;
     private TcpClient? closingConn;
@@ -158,7 +159,10 @@ public class WsReader {
             if (this.stopped || this.readBusy) { return 0; }
             handle = this.sock;
             source = this.tlsSrc;
-            if (source == null && Socket.SetNonBlocking(handle) != 0) { return 0; }
+            if (source == null && !this.nonBlocking) {
+                if (Socket.SetNonBlocking(handle) != 0) { return 0; }
+                this.nonBlocking = true;
+            }
             this.readBusy = true;
         }
         try {
@@ -166,6 +170,42 @@ public class WsReader {
             while (true) {
                 lock (this.receiveSync) { if (this.stopped) { return 0; } }
                 int n = 0;
+                // Leave room for a partial frame header at the payload limit.
+                long room = (long)this.maxLen + 65536L - (long)this.len;
+                if (room <= 0L) { return 0; }
+                if (source == null && timeoutMs <= 0) {
+                    // 明文无超时热路径：直接零拷贝读入 this.buf + this.len，免 64 KiB tmp 分配与二次拷贝。
+                    int availSpace = this.cap - this.len;
+                    if (availSpace < 4096 && room > (long)availSpace) {
+                        int growTo = this.len + (room < 65536L ? (int)room : 65536);
+                        this.Ensure(growTo);
+                        availSpace = this.cap - this.len;
+                    }
+                    int dstCap = availSpace < 65536 ? availSpace : 65536;
+                    if (room < (long)dstCap) { dstCap = (int)room; }
+                    if (dstCap <= 0) { return 0; }
+                    nint dstPtr = (nint)this.buf + (nint)this.len;
+                    lock (this.receiveSync) {
+                        if (this.stopped) { return 0; }
+                        n = (int)Socket.ReactorRecvPtr(handle, dstPtr, (long)dstCap, 0);
+                    }
+                    if (n == -1) {
+                        await Socket.ReadReady(handle);
+                        lock (this.receiveSync) {
+                            if (this.stopped) { return 0; }
+                            n = (int)Socket.ReactorRecvPtr(handle, dstPtr, (long)dstCap, 0);
+                        }
+                    }
+                    lock (this.receiveSync) {
+                        if (this.stopped) { return 0; }
+                        if (n > 0) {
+                            this.len = this.len + n;
+                            return n;
+                        }
+                        if (n == 0 || n <= -2) { return 0; }
+                    }
+                    continue;
+                }
                 bool direct = this.len == 0 && source == null;
                 byte[]? tmpBuf = this.tmp;
                 if (!direct && tmpBuf == null) {
@@ -173,27 +213,12 @@ public class WsReader {
                     this.tmp = tmpBuf;
                 }
                 byte[] dst = direct ? this.buf : (tmpBuf != null ? tmpBuf : this.buf);
-                int dstCap = direct ? Math.Min(this.cap, 65536) : 65536;
-                // Leave room for a partial frame header at the payload limit.
-                long room = (long)this.maxLen + 65536L - this.len;
-                if (room <= 0) { return 0; }
-                if (room < dstCap) { dstCap = (int)room; }
+                int dstCap2 = direct ? Math.Min(this.cap, 65536) : 65536;
+                if (room < (long)dstCap2) { dstCap2 = (int)room; }
                 if (source != null) {
-                    n = await source.RecvBytesAsync(dst, 0, dstCap);
-                } else if (timeoutMs > 0) {
-                    n = await Socket.RecvToOv(handle, dst, dstCap, timeoutMs);
+                    n = await source.RecvBytesAsync(dst, 0, dstCap2);
                 } else {
-                    lock (this.receiveSync) {
-                        if (this.stopped) { return 0; }
-                        n = Socket.Recv(handle, dst, dstCap);
-                    }
-                    if (n == -1) {
-                        await Socket.ReadReady(handle);
-                        lock (this.receiveSync) {
-                            if (this.stopped) { return 0; }
-                            n = Socket.Recv(handle, dst, dstCap);
-                        }
-                    }
+                    n = await Socket.RecvToOv(handle, dst, dstCap2, timeoutMs);
                 }
                 lock (this.receiveSync) {
                     if (this.stopped) { return 0; }
@@ -310,12 +335,16 @@ public class WsReader {
                 WsFrame.XorMask(b, off, payloadLen, m0, m1, m2, m3);
             }
         }
-        string text = payloadLen > 0 ? b.ToStr(off, payloadLen) : "";
-        if (op == WsOpcode.Text && !WsFrame.ValidUtf8(text, payloadLen)) {
+        if (op == WsOpcode.Text && payloadLen > 0 && !WsFrame.ValidUtf8Bytes(b, off, payloadLen)) {
             // Restore the original wire frame for the normal protocol error path.
-            if (masked) { WsFrame.XorMask(b, off, payloadLen, b[off - 4], b[off - 3], b[off - 2], b[off - 1]); }
+            if (masked) {
+                WsFrame.XorMask(b, off, payloadLen,
+                    (long)(b[off - 4] & 255), (long)(b[off - 3] & 255),
+                    (long)(b[off - 2] & 255), (long)(b[off - 1] & 255));
+            }
             return false;
         }
+        string text = payloadLen > 0 ? b.ToStr(off, payloadLen) : "";
         opcodeOut = op;
         textOut = text;
         this.Consume(total);
