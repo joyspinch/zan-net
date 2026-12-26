@@ -212,6 +212,9 @@ public class HttpRequest {
             req.version = "HTTP/1.1";
         } else if (vLen == 8 && HttpRequest.SpanRegionIs(buf, versionStart, versionStop, "http/1.0")) {
             req.version = "HTTP/1.0";
+        } else if (vLen == 8 && req.method == "PRI" && pathEnd - pathStart == 1 && buf[pathStart] == 42
+                && HttpRequest.SpanRegionIs(buf, versionStart, versionStop, "http/2.0")) {
+            req.version = "HTTP/2.0";
         } else {
             return false;
         }
@@ -470,7 +473,8 @@ public class HttpRequest {
                 req.parseStatus = 501;
             }
         }
-        if (req.version != "HTTP/1.1" && req.version != "HTTP/1.0") {
+        bool isH2Preface = req.method == "PRI" && req.path == "*" && req.version == "HTTP/2.0";
+        if (!isH2Preface && req.version != "HTTP/1.1" && req.version != "HTTP/1.0") {
             req.parseStatus = 400;
         }
         if (req.version == "HTTP/1.1" && hostCount != 1) {
