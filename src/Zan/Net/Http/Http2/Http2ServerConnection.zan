@@ -41,6 +41,7 @@ public class Http2ServerConnection : IDisposable {
     private bool batching;
     private List<HpackHeader> reqHeadersScratch;
     private List<HpackHeader> respHeadersScratch;
+    private List<HpackHeader> respCustomScratch;
     private HpackHeader respStatus200H;
     private HpackHeader respStatusOtherH;
     private HpackHeader respTypeH;
@@ -72,11 +73,12 @@ public class Http2ServerConnection : IDisposable {
         this.readPayloadBuf = new byte[16384];
         this.sendScratchBuf = new byte[32768];
         this.hpackScratchBuf = new byte[4096];
-        this.batchBuf = new byte[16384];
+        this.batchBuf = new byte[32768];
         this.batchLen = 0;
         this.batching = false;
         this.reqHeadersScratch = new List<HpackHeader>();
         this.respHeadersScratch = new List<HpackHeader>();
+        this.respCustomScratch = new List<HpackHeader>();
         this.respStatus200H = new HpackHeader(":status", "200");
         this.respStatusOtherH = new HpackHeader(":status", "500");
         this.respTypeH = new HpackHeader("content-type", "");
@@ -473,22 +475,49 @@ public class Http2ServerConnection : IDisposable {
             byte[] ack = Http2Frame.BuildPing(payload, true);
             await this.SendRawAsync(ack, ack.Length);
         } else if (frame.type == Http2FrameType.DATA) {
+            int connCredit = 0;
             if (this.inboundConnConsumed >= InboundCreditBatch) {
-                int credit = this.inboundConnConsumed;
+                connCredit = this.inboundConnConsumed;
                 this.inboundConnConsumed = 0;
-                this.inboundConnWindow = this.inboundConnWindow + credit;
-                byte[] connectionUpdate = Http2Frame.BuildWindowUpdate(0, credit);
-                await this.SendRawAsync(connectionUpdate, connectionUpdate.Length);
+                this.inboundConnWindow = this.inboundConnWindow + connCredit;
             }
+            int streamCredit = 0;
             if ((frame.flags & Http2Flags.END_STREAM) == 0) {
                 Http2ServerStream? stream = this.FindPendingStream(frame.streamId);
                 if (stream != null && !stream.complete && !stream.reset && stream.inboundWindow <= InboundCreditBatch) {
-                    int streamCredit = 65535 - stream.inboundWindow;
-                    if (streamCredit > 0) {
-                        stream.inboundWindow = stream.inboundWindow + streamCredit;
-                        byte[] streamUpdate = Http2Frame.BuildWindowUpdate(frame.streamId, streamCredit);
-                        await this.SendRawAsync(streamUpdate, streamUpdate.Length);
+                    int sc = 65535 - stream.inboundWindow;
+                    if (sc > 0) {
+                        stream.inboundWindow = stream.inboundWindow + sc;
+                        streamCredit = sc;
                     }
+                }
+            }
+            if (connCredit > 0 || streamCredit > 0) {
+                if (!this.TryEnterSendGateFast()) {
+                    if (!await this.EnterSendGateSlowAsync()) { throw new IOException("HTTP2 connection closed"); }
+                }
+                try {
+                    await this.FlushBatchUnlockedAsync();
+                    int pos = 0;
+                    if (connCredit > 0) {
+                        Http2Frame.WriteHeader(this.sendScratchBuf, pos, 4, Http2FrameType.WINDOW_UPDATE, 0, 0);
+                        this.sendScratchBuf[pos + 9] = (byte)((connCredit >> 24) & 127);
+                        this.sendScratchBuf[pos + 10] = (byte)((connCredit >> 16) & 255);
+                        this.sendScratchBuf[pos + 11] = (byte)((connCredit >> 8) & 255);
+                        this.sendScratchBuf[pos + 12] = (byte)(connCredit & 255);
+                        pos = pos + 13;
+                    }
+                    if (streamCredit > 0) {
+                        Http2Frame.WriteHeader(this.sendScratchBuf, pos, 4, Http2FrameType.WINDOW_UPDATE, 0, frame.streamId);
+                        this.sendScratchBuf[pos + 9] = (byte)((streamCredit >> 24) & 127);
+                        this.sendScratchBuf[pos + 10] = (byte)((streamCredit >> 16) & 255);
+                        this.sendScratchBuf[pos + 11] = (byte)((streamCredit >> 8) & 255);
+                        this.sendScratchBuf[pos + 12] = (byte)(streamCredit & 255);
+                        pos = pos + 13;
+                    }
+                    await this.SendUnlockedLenAsync(this.sendScratchBuf, pos);
+                } finally {
+                    this.ReleaseSendGate();
                 }
             }
         }
@@ -855,8 +884,15 @@ public class Http2ServerConnection : IDisposable {
                 if (size > 16384) { size = 16384; }
                 int flags = offset + size == encLen ? Http2Flags.END_HEADERS : 0;
                 if (first && noBody) { flags = flags | Http2Flags.END_STREAM; }
-                byte[] packet = this.Packet(first ? Http2FrameType.HEADERS : Http2FrameType.CONTINUATION, flags, stream.streamId, encoded, offset, size);
-                await this.SendUnlockedAsync(packet);
+                int ftype = first ? Http2FrameType.HEADERS : Http2FrameType.CONTINUATION;
+                int pktLen = 9 + size;
+                if (pktLen <= this.sendScratchBuf.Length) {
+                    this.PutFrame(this.sendScratchBuf, 0, ftype, flags, stream.streamId, encoded, offset, size);
+                    await this.SendUnlockedLenAsync(this.sendScratchBuf, pktLen);
+                } else {
+                    byte[] packet = this.Packet(ftype, flags, stream.streamId, encoded, offset, size);
+                    await this.SendUnlockedAsync(packet);
+                }
                 offset = offset + size;
                 first = false;
             }
@@ -902,9 +938,16 @@ public class Http2ServerConnection : IDisposable {
                         }
                     }
                     if (chunk > 0) {
-                        byte[] packet = this.PacketPtr(Http2FrameType.DATA, sent + chunk == length ? Http2Flags.END_STREAM : 0,
-                            stream.streamId, bodyPtr + (nint)sent, chunk);
-                        await this.SendUnlockedAsync(packet);
+                        int dFlags = sent + chunk == length ? Http2Flags.END_STREAM : 0;
+                        int pktLen = 9 + chunk;
+                        if (pktLen <= this.sendScratchBuf.Length) {
+                            this.PutFramePtr(this.sendScratchBuf, 0, Http2FrameType.DATA, dFlags, stream.streamId, bodyPtr + (nint)sent, chunk);
+                            await this.SendUnlockedLenAsync(this.sendScratchBuf, pktLen);
+                        } else {
+                            byte[] packet = this.PacketPtr(Http2FrameType.DATA, dFlags,
+                                stream.streamId, bodyPtr + (nint)sent, chunk);
+                            await this.SendUnlockedAsync(packet);
+                        }
                         sent = sent + chunk;
                     }
                 } finally { this.ReleaseSendGate(); }
@@ -1032,6 +1075,7 @@ public class Http2ServerConnection : IDisposable {
         Http2SocketSender sender = new Http2SocketSender(clientSock);
         Http2ServerConnection connection = new Http2ServerConnection(framer, handler, sender.Send);
         try {
+            connection.sendSyncFn = sender.TrySendViewSync;
             connection.maxHeaderBytes = maxHeaderBytes;
             connection.maxRequestBytes = maxRequestBytes;
             connection.timeoutMs = timeoutMs;
@@ -1140,14 +1184,35 @@ public class Http2ServerConnection : IDisposable {
         this.respLenH.value = Http2ServerConnection.LenToStr(length);
         headers.Add(this.respLenH);
         if (hasCustomHeaders) {
+            int customIdx = 0;
             for (int i = 0; i < response.headers.Count; i = i + 1) {
                 string line = response.headers[i];
-                int colon = line.IndexOf(":");
+                int llen = line.Length;
+                int colon = Buffer.IndexOf(line, 0, llen, (byte)58);
                 if (colon <= 0) { throw new IOException("Invalid HTTP2 response header"); }
-                string name = line.Substring(0, colon).ToLower();
-                string value = line.Substring(colon + 1).Trim();
+                bool hasUpper = false;
+                for (int k = 0; k < colon; k = k + 1) {
+                    int c = line[k] & 255;
+                    if (c >= 65 && c <= 90) { hasUpper = true; break; }
+                }
+                string name = hasUpper ? line.Substring(0, colon).ToLower() : line.Substring(0, colon);
                 if (name == "content-length" || name == "content-type") { continue; }
-                headers.Add(new HpackHeader(name, value));
+                int vs = colon + 1;
+                int ve = llen;
+                while (vs < ve && ((line[vs] & 255) == 32 || (line[vs] & 255) == 9)) { vs = vs + 1; }
+                while (ve > vs && ((line[ve - 1] & 255) == 32 || (line[ve - 1] & 255) == 9)) { ve = ve - 1; }
+                string value = ve > vs ? line.Substring(vs, ve - vs) : "";
+                if (customIdx < this.respCustomScratch.Count) {
+                    HpackHeader slot = this.respCustomScratch[customIdx];
+                    slot.name = name;
+                    slot.value = value;
+                    headers.Add(slot);
+                } else {
+                    HpackHeader slot = new HpackHeader(name, value);
+                    this.respCustomScratch.Add(slot);
+                    headers.Add(slot);
+                }
+                customIdx = customIdx + 1;
             }
             Http2HeaderBlock.Validate(headers, false);
         } else if (sc < 200 || sc > 599) {

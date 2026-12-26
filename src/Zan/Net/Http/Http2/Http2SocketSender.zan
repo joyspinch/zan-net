@@ -1,9 +1,34 @@
+using System;
 using Zan.Net.Sockets;
 
 namespace Zan.Net.Http.Http2;
 
 internal class Http2SocketSender {
     private nint sock;
-    public Http2SocketSender(nint s) { this.sock = s; }
+    private bool nonBlocking;
+    public Http2SocketSender(nint s) {
+        this.sock = s;
+        this.nonBlocking = false;
+    }
+    public long TrySendViewSync(StringView view) {
+        if (this.sock < 0 || view.ptr == (nint)0 || view.length <= 0) { return 0L; }
+        if (!this.nonBlocking) {
+            Socket.SetNonBlocking(this.sock);
+            this.nonBlocking = true;
+        }
+        int len = view.length;
+        int total = 0;
+        while (total < len) {
+            int n = (int)Socket.ReactorSendPtr(this.sock, view.ptr + (nint)total, (long)(len - total), 0);
+            if (n > 0) {
+                total = total + n;
+            } else if (n == -1) {
+                return (long)total;
+            } else {
+                return -1L;
+            }
+        }
+        return (long)total;
+    }
     public async int Send(byte[] data, int len) { return await Socket.SendAsync(this.sock, data, len); }
 }

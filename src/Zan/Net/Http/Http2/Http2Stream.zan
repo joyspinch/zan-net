@@ -85,8 +85,7 @@ public class Http2Stream {
         this.bodyLength = this.bodyLength + length;
         if (this.declaredLength >= 0 && this.bodyLength > this.declaredLength) { throw new IOException("HTTP2 response content-length mismatch"); }
         if (length == 0) { return; }
-        string chunk = data.ToStr(offset, length);
-        this.responseBody.Append(chunk);
+        this.responseBody.Append(StringView.FromBytes(data, offset, length));
     }
 
     public string TakeBodyString() {

@@ -96,8 +96,7 @@ public class Http2Frame {
     // 构造 RST_STREAM 帧（RFC 7540 §6.4，4 字节错误码载荷）。
     public static byte[] BuildRstStream(int streamId, int errorCode) {
         byte[] pkt = new byte[13];
-        byte[] hdr = EncodeHeader(4, Http2FrameType.RST_STREAM, 0, streamId);
-        Buffer.BlockCopy(hdr, 0, pkt, 0, 9);
+        Http2Frame.WriteHeader(pkt, 0, 4, Http2FrameType.RST_STREAM, 0, streamId);
         pkt[9] = (byte)((errorCode >> 24) & 255);
         pkt[10] = (byte)((errorCode >> 16) & 255);
         pkt[11] = (byte)((errorCode >> 8) & 255);
@@ -108,8 +107,7 @@ public class Http2Frame {
     // 构造 GOAWAY 帧（RFC 7540 §6.8，连接级流 0，8 字节基础载荷）。
     public static byte[] BuildGoAway(int lastStreamId, int errorCode) {
         byte[] pkt = new byte[17];
-        byte[] hdr = EncodeHeader(8, Http2FrameType.GOAWAY, 0, 0);
-        Buffer.BlockCopy(hdr, 0, pkt, 0, 9);
+        Http2Frame.WriteHeader(pkt, 0, 8, Http2FrameType.GOAWAY, 0, 0);
         pkt[9] = (byte)((lastStreamId >> 24) & 127);
         pkt[10] = (byte)((lastStreamId >> 16) & 255);
         pkt[11] = (byte)((lastStreamId >> 8) & 255);
@@ -127,8 +125,7 @@ public class Http2Frame {
             throw new ArgumentException("WINDOW_UPDATE increment must be positive");
         }
         byte[] pkt = new byte[13];
-        byte[] hdr = EncodeHeader(4, Http2FrameType.WINDOW_UPDATE, 0, streamId);
-        Buffer.BlockCopy(hdr, 0, pkt, 0, 9);
+        Http2Frame.WriteHeader(pkt, 0, 4, Http2FrameType.WINDOW_UPDATE, 0, streamId);
         pkt[9] = (byte)((windowSizeIncrement >> 24) & 127);
         pkt[10] = (byte)((windowSizeIncrement >> 16) & 255);
         pkt[11] = (byte)((windowSizeIncrement >> 8) & 255);
@@ -140,8 +137,7 @@ public class Http2Frame {
     public static byte[] BuildPing(byte[] opaqueData8, bool ack) {
         byte[] pkt = new byte[17];
         int flags = ack ? Http2Flags.ACK : 0;
-        byte[] hdr = EncodeHeader(8, Http2FrameType.PING, flags, 0);
-        Buffer.BlockCopy(hdr, 0, pkt, 0, 9);
+        Http2Frame.WriteHeader(pkt, 0, 8, Http2FrameType.PING, flags, 0);
         if (opaqueData8 != null && opaqueData8.Length >= 8) {
             Buffer.BlockCopy(opaqueData8, 0, pkt, 9, 8);
         }

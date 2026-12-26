@@ -58,6 +58,7 @@ public class Http2ClientConnection : IDisposable {
     private HpackHeader reqPathH;
     private HpackHeader reqSchemeH;
     private HpackHeader reqAuthorityH;
+    private HpackHeader reqContentLenH;
 
     private void NotifyWindowWaitersLocked() {
         if (this.windowWaiters == null) { return; }
@@ -100,6 +101,7 @@ public class Http2ClientConnection : IDisposable {
         this.reqPathH = new HpackHeader(":path", "/");
         this.reqSchemeH = new HpackHeader(":scheme", isSecure ? "https" : "http");
         this.reqAuthorityH = new HpackHeader(":authority", host);
+        this.reqContentLenH = new HpackHeader("content-length", "0");
     }
 
     // 连接服务端并完成 HTTP/2 序言握手。
@@ -117,6 +119,8 @@ public class Http2ClientConnection : IDisposable {
         // 多路复用：多个流各自小写 HEADERS，Nagle 会把后写的扣到对端
         // 延迟 ACK 才发（多流并发时 p99 30–50 ms）。
         Socket.SetNoDelay(s);
+        Socket.SetNonBlocking(s);
+        conn.nonBlocking = true;
         conn.connected = true;
 
         // 1+2. 合并发送 24 字节连接序言 + 15 字节初始 SETTINGS 帧（一次写入，免 PREFACE.ToBytes 与两次发送切换）
@@ -222,7 +226,7 @@ public class Http2ClientConnection : IDisposable {
             Http2Frame frame = new Http2Frame();
             byte[] payload = this.readPayloadBuf;
             while (this.connected) {
-                if (this.tls != null && (this.readPlainLen - this.readPlainHead) >= 9) {
+                if ((this.readPlainLen - this.readPlainHead) >= 9) {
                     int hPos = this.readPlainHead;
                     if (!Http2Frame.DecodeHeaderInto(this.readPlainAhead, hPos, frame) || frame.length > 16384) { break; }
                     if (!this.settingsReceived && (frame.type != Http2FrameType.SETTINGS || (frame.flags & Http2Flags.ACK) != 0)) { break; }
@@ -328,7 +332,7 @@ public class Http2ClientConnection : IDisposable {
             }
             if ((frame.flags & Http2Flags.END_STREAM) != 0) { stream.Complete(); }
             if (this.connWatch != null) { HttpDeadline.Touch(this.connWatch, this.timeoutMs > 0 ? this.timeoutMs : 30000); }
-            if (frame.length > 0 && (this.inboundConsumed >= InboundCreditBatch || !stream.completed)) {
+            if (frame.length > 0 && (this.inboundConsumed >= InboundCreditBatch || (!stream.completed && stream.inboundWindow <= InboundCreditBatch))) {
                 return 1;
             }
             return 0;
@@ -394,15 +398,47 @@ public class Http2ClientConnection : IDisposable {
             byte[] ack = Http2Frame.BuildPing(payload, true);
             await this.SendRawAsync(ack, ack.Length);
         } else if (frame.type == Http2FrameType.DATA) {
+            int connCredit = 0;
             if (this.inboundConsumed >= InboundCreditBatch) {
-                int credit = this.inboundConsumed;
-                await this.SendWindowUpdateAsync(0, credit);
-                this.inboundConsumed = this.inboundConsumed - credit;
+                connCredit = this.inboundConsumed;
+                this.inboundConsumed = 0;
             }
+            int streamCredit = 0;
             Http2Stream stream = this.FindStream(frame.streamId);
-            if (stream != null && !stream.completed) {
-                await this.SendWindowUpdateAsync(frame.streamId, frame.length);
-                stream.inboundWindow = stream.inboundWindow + frame.length;
+            if (stream != null && !stream.completed && stream.inboundWindow <= InboundCreditBatch) {
+                int sc = 65535 - stream.inboundWindow;
+                if (sc > 0) {
+                    stream.inboundWindow = stream.inboundWindow + sc;
+                    streamCredit = sc;
+                }
+            }
+            if (connCredit > 0 || streamCredit > 0) {
+                if (!this.BeginTransportOp()) { throw new IOException("HTTP2 connection closed"); }
+                try {
+                    if (!this.TryEnterWireGateFast()) {
+                        if (!await this.EnterWireGateSlowAsync()) { throw new IOException("HTTP2 connection closed"); }
+                    }
+                    try {
+                        int pos = 0;
+                        if (connCredit > 0) {
+                            Http2Frame.WriteHeader(this.sendScratchBuf, pos, 4, Http2FrameType.WINDOW_UPDATE, 0, 0);
+                            this.sendScratchBuf[pos + 9] = (byte)((connCredit >> 24) & 127);
+                            this.sendScratchBuf[pos + 10] = (byte)((connCredit >> 16) & 255);
+                            this.sendScratchBuf[pos + 11] = (byte)((connCredit >> 8) & 255);
+                            this.sendScratchBuf[pos + 12] = (byte)(connCredit & 255);
+                            pos = pos + 13;
+                        }
+                        if (streamCredit > 0) {
+                            Http2Frame.WriteHeader(this.sendScratchBuf, pos, 4, Http2FrameType.WINDOW_UPDATE, 0, frame.streamId);
+                            this.sendScratchBuf[pos + 9] = (byte)((streamCredit >> 24) & 127);
+                            this.sendScratchBuf[pos + 10] = (byte)((streamCredit >> 16) & 255);
+                            this.sendScratchBuf[pos + 11] = (byte)((streamCredit >> 8) & 255);
+                            this.sendScratchBuf[pos + 12] = (byte)(streamCredit & 255);
+                            pos = pos + 13;
+                        }
+                        int _wu = await this.SendUnlockedAsync(this.sendScratchBuf, pos);
+                    } finally { this.ReleaseWireGate(); }
+                } finally { this.EndTransportOp(); }
             }
         }
     }
@@ -480,6 +516,7 @@ public class Http2ClientConnection : IDisposable {
         }
         Http2Stream stream = null;
         int sid = 0;
+        bool bodySentCoalesced = false;
         int budget = this.timeoutMs > 0 ? this.timeoutMs : 30000;
         long deadline = Stopwatch.GetMilliseconds() + budget;
         try {
@@ -499,7 +536,10 @@ public class Http2ClientConnection : IDisposable {
             }
             int declared = Http2HeaderBlock.Validate(headers, true);
             if (declared >= 0 && declared != bodyLength) { throw new IOException("HTTP2 request content-length mismatch"); }
-            if (declared < 0 && bodyLength > 0) { headers.Add(new HpackHeader("content-length", Convert.ToString(bodyLength))); }
+            if (declared < 0 && bodyLength > 0) {
+                this.reqContentLenH.value = Convert.ToString(bodyLength);
+                headers.Add(this.reqContentLenH);
+            }
             int headerBytes = 0;
             for (int i = 0; i < headers.Count; i = i + 1) {
                 headerBytes = headerBytes + headers[i].name.Length + headers[i].value.Length + 32;
@@ -519,28 +559,49 @@ public class Http2ClientConnection : IDisposable {
             int encLen = 0;
             byte[] encoded = this.outboundHpack.EncodeHeadersInto(headers, false, this.hpackScratchBuf, out encLen);
             this.hpackScratchBuf = encoded;
-            int offset = 0;
-            bool first = true;
-            while (offset < encLen || first) {
-                int size = encLen - offset;
-                if (size > 16384) { size = 16384; }
-                int flags = offset + size == encLen ? Http2Flags.END_HEADERS : 0;
-                if (first && bodyLength == 0) { flags = flags | Http2Flags.END_STREAM; }
-                int ftype = first ? Http2FrameType.HEADERS : Http2FrameType.CONTINUATION;
-                int pktLen = 9 + size;
-                if (this.tls != null && pktLen <= this.sendScratchBuf.Length) {
-                    Http2Frame.WriteHeader(this.sendScratchBuf, 0, size, ftype, flags, sid);
-                    if (size > 0) { Buffer.BlockCopy(encoded, offset, this.sendScratchBuf, 9, size); }
-                    long sr = this.tls.TrySendViewSyncRaw(new StringView((nint)this.sendScratchBuf, pktLen));
-                    if (sr != (long)pktLen) {
-                        await this.SendUnlockedFromSyncResultAsync(this.sendScratchBuf, pktLen, sr);
+            if (bodyLength > 0 && bodyLength <= 16384 && encLen <= 16384 && (18 + encLen + bodyLength) <= this.sendScratchBuf.Length) {
+                lock (this.activeStreams) {
+                    if (this.connected && !stream.completed && bodyLength <= this.outboundConnWindow && bodyLength <= stream.outboundWindow) {
+                        this.outboundConnWindow = this.outboundConnWindow - bodyLength;
+                        stream.outboundWindow = stream.outboundWindow - bodyLength;
+                        bodySentCoalesced = true;
                     }
-                } else {
-                    byte[] packet = this.Packet(ftype, flags, sid, encoded, offset, size);
-                    await this.SendUnlockedAsync(packet, packet.Length);
                 }
-                offset = offset + size;
-                first = false;
+            }
+            if (bodySentCoalesced) {
+                int totalLen = 18 + encLen + bodyLength;
+                Http2Frame.WriteHeader(this.sendScratchBuf, 0, encLen, Http2FrameType.HEADERS, Http2Flags.END_HEADERS, sid);
+                if (encLen > 0) { Buffer.BlockCopy(encoded, 0, this.sendScratchBuf, 9, encLen); }
+                Http2Frame.WriteHeader(this.sendScratchBuf, 9 + encLen, bodyLength, Http2FrameType.DATA, Http2Flags.END_STREAM, sid);
+                Buffer.CopyString(body, 0, this.sendScratchBuf, 18 + encLen, bodyLength);
+                long sr = this.TrySendViewSync(new StringView((nint)this.sendScratchBuf, totalLen));
+                if (sr != (long)totalLen) {
+                    await this.SendUnlockedFromSyncResultAsync(this.sendScratchBuf, totalLen, sr);
+                }
+            } else {
+                int offset = 0;
+                bool first = true;
+                while (offset < encLen || first) {
+                    int size = encLen - offset;
+                    if (size > 16384) { size = 16384; }
+                    int flags = offset + size == encLen ? Http2Flags.END_HEADERS : 0;
+                    if (first && bodyLength == 0) { flags = flags | Http2Flags.END_STREAM; }
+                    int ftype = first ? Http2FrameType.HEADERS : Http2FrameType.CONTINUATION;
+                    int pktLen = 9 + size;
+                    if (pktLen <= this.sendScratchBuf.Length) {
+                        Http2Frame.WriteHeader(this.sendScratchBuf, 0, size, ftype, flags, sid);
+                        if (size > 0) { Buffer.BlockCopy(encoded, offset, this.sendScratchBuf, 9, size); }
+                        long sr = this.TrySendViewSync(new StringView((nint)this.sendScratchBuf, pktLen));
+                        if (sr != (long)pktLen) {
+                            await this.SendUnlockedFromSyncResultAsync(this.sendScratchBuf, pktLen, sr);
+                        }
+                    } else {
+                        byte[] packet = this.Packet(ftype, flags, sid, encoded, offset, size);
+                        await this.SendUnlockedAsync(packet, packet.Length);
+                    }
+                    offset = offset + size;
+                    first = false;
+                }
             }
         } catch (Exception ex) {
             if (stream != null) {
@@ -556,7 +617,7 @@ public class Http2ClientConnection : IDisposable {
             return null;
         } finally { this.ReleaseWireGate(); }
         try {
-            if (bodyLength > 0) {
+            if (bodyLength > 0 && !bodySentCoalesced) {
                 int offset = 0;
                 Gate windowWait = null;
                 try {
@@ -699,10 +760,35 @@ public class Http2ClientConnection : IDisposable {
         return offset;
     }
 
+    private long TrySendViewSync(StringView view) {
+        if (view.ptr == (nint)0 || view.length <= 0) { return 0L; }
+        if (this.tls != null) {
+            return this.tls.TrySendViewSyncRaw(view);
+        }
+        if (this.sock < 0) { return -1L; }
+        if (!this.nonBlocking) {
+            Socket.SetNonBlocking(this.sock);
+            this.nonBlocking = true;
+        }
+        int len = view.length;
+        int total = 0;
+        while (total < len) {
+            int n = (int)Socket.ReactorSendPtr(this.sock, view.ptr + (nint)total, (long)(len - total), 0);
+            if (n > 0) {
+                total = total + n;
+            } else if (n == -1) {
+                return (long)total;
+            } else {
+                return -1L;
+            }
+        }
+        return (long)total;
+    }
+
     private async int SendUnlockedAsync(byte[] buf, int len) {
         int offset = 0;
-        if (this.tls != null && len > 0) {
-            long r = this.tls.TrySendViewSyncRaw(new StringView((nint)buf, len));
+        if (len > 0) {
+            long r = this.TrySendViewSync(new StringView((nint)buf, len));
             if (r == (long)len) { return len; }
             if (r == -1L) { throw new IOException("HTTP2 send failed"); }
             if (r <= -2L) {
@@ -741,10 +827,10 @@ public class Http2ClientConnection : IDisposable {
         }
     }
 
-    // 同步非阻塞读取指定字节数（TLS 直接从 appReadBuf / 非阻塞 socket 抽取，避免每帧两次 async 分配）。
+    // 同步非阻塞读取指定字节数（TLS 与明文统一经 32KB readPlainAhead 预读，避免每帧两次 async 分配与 9 字节系统调用）。
     private bool TryReadExactSync(byte[] buf, int count) {
         if (count <= 0) { return true; }
-        if (this.tls == null) { return false; }
+        if (this.tls == null && this.sock < 0) { return false; }
         int got = this.readPlainLen - this.readPlainHead;
         if (got >= count) {
             Buffer.BlockCopy(this.readPlainAhead, this.readPlainHead, buf, 0, count);
@@ -760,9 +846,19 @@ public class Http2ClientConnection : IDisposable {
             this.readPlainHead = 0;
             this.readPlainLen = 0;
         }
+        if (this.tls == null && !this.nonBlocking) {
+            Socket.SetNonBlocking(this.sock);
+            this.nonBlocking = true;
+        }
         while (this.readPlainLen < count && this.connected) {
             int room = this.readPlainAhead.Length - this.readPlainLen;
-            int n = this.tls.TryRecvPtrSync((nint)this.readPlainAhead + (nint)this.readPlainLen, room);
+            int n = 0;
+            if (this.tls != null) {
+                n = this.tls.TryRecvPtrSync((nint)this.readPlainAhead + (nint)this.readPlainLen, room);
+            } else {
+                long raw = Socket.ReactorRecvPtr(this.sock, (nint)this.readPlainAhead + (nint)this.readPlainLen, (long)room, 0);
+                n = raw > 0L ? (int)raw : -1;
+            }
             if (n > 0) {
                 this.readPlainLen = this.readPlainLen + n;
             } else {
@@ -778,53 +874,46 @@ public class Http2ClientConnection : IDisposable {
         return false;
     }
 
-    // 精确读取指定字节数（TLS 与首次明文直读直接落入目标缓冲区，避免逐帧临时分配与逐字节拷贝）。
+    // 精确读取指定字节数（TLS 与明文统一 32KB 预读，避免逐帧 9 字节系统调用与临时数组分配）。
     private async int ReadExactAsync(byte[] buf, int count) {
         if (count <= 0) { return 0; }
         int got = 0;
-        if (this.tls != null) {
-            int buffered = this.readPlainLen - this.readPlainHead;
-            if (buffered > 0) {
-                int take = buffered < count ? buffered : count;
-                Buffer.BlockCopy(this.readPlainAhead, this.readPlainHead, buf, 0, take);
-                this.readPlainHead = this.readPlainHead + take;
-                if (this.readPlainHead == this.readPlainLen) { this.readPlainHead = 0; this.readPlainLen = 0; }
-                got = take;
-            }
-            while (got < count && this.connected) {
-                int need = count - got;
-                if (need <= this.readPlainAhead.Length) {
-                    this.readPlainHead = 0;
-                    this.readPlainLen = 0;
-                    int n = await this.tls.RecvPtrAsync((nint)this.readPlainAhead, this.readPlainAhead.Length);
-                    if (n <= 0) { break; }
-                    this.readPlainLen = n;
-                    int take = n < need ? n : need;
-                    Buffer.BlockCopy(this.readPlainAhead, 0, buf, got, take);
-                    this.readPlainHead = take;
-                    if (this.readPlainHead == this.readPlainLen) { this.readPlainHead = 0; this.readPlainLen = 0; }
-                    got = got + take;
-                } else {
-                    int n = await this.tls.RecvBytesAsync(buf, got, need);
-                    if (n <= 0) { break; }
-                    got = got + n;
-                }
-            }
-            return got;
+        int buffered = this.readPlainLen - this.readPlainHead;
+        if (buffered > 0) {
+            int take = buffered < count ? buffered : count;
+            Buffer.BlockCopy(this.readPlainAhead, this.readPlainHead, buf, 0, take);
+            this.readPlainHead = this.readPlainHead + take;
+            if (this.readPlainHead == this.readPlainLen) { this.readPlainHead = 0; this.readPlainLen = 0; }
+            got = take;
         }
-        byte[] tmp = null;
         while (got < count && this.connected) {
-            if (this.sock < 0) { break; }
-            if (got == 0) {
-                int n = await Socket.RecvOv(this.sock, buf, count);
+            int need = count - got;
+            if (need <= this.readPlainAhead.Length) {
+                this.readPlainHead = 0;
+                this.readPlainLen = 0;
+                int n = 0;
+                if (this.tls != null) {
+                    n = await this.tls.RecvPtrAsync((nint)this.readPlainAhead, this.readPlainAhead.Length);
+                } else {
+                    if (this.sock < 0) { break; }
+                    n = await Socket.RecvPtrAsync(this.sock, (nint)this.readPlainAhead, this.readPlainAhead.Length);
+                }
                 if (n <= 0) { break; }
-                got = got + n;
+                this.readPlainLen = n;
+                int take = n < need ? n : need;
+                Buffer.BlockCopy(this.readPlainAhead, 0, buf, got, take);
+                this.readPlainHead = take;
+                if (this.readPlainHead == this.readPlainLen) { this.readPlainHead = 0; this.readPlainLen = 0; }
+                got = got + take;
             } else {
-                int remain = count - got;
-                if (tmp == null || tmp.Length < remain) { tmp = new byte[remain]; }
-                int n = await Socket.RecvOv(this.sock, tmp, remain);
+                int n = 0;
+                if (this.tls != null) {
+                    n = await this.tls.RecvBytesAsync(buf, got, need);
+                } else {
+                    if (this.sock < 0) { break; }
+                    n = await Socket.RecvPtrAsync(this.sock, (nint)buf + (nint)got, need);
+                }
                 if (n <= 0) { break; }
-                Buffer.BlockCopy(tmp, 0, buf, got, n);
                 got = got + n;
             }
         }
