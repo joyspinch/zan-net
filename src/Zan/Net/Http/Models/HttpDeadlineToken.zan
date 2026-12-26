@@ -8,6 +8,7 @@ public class HttpDeadlineToken : IDisposable {
     public int generation;
     public bool disarmed;
     public HttpDeadlineSlot? slotRef;
+    internal int shard;
 
     // token 记录槽位下标与创建时的 generation，
     // 用于槽位复用后旧 token 不再误操作新连接。
@@ -16,9 +17,19 @@ public class HttpDeadlineToken : IDisposable {
         this.generation = generation;
         this.disarmed = false;
         this.slotRef = null;
+        this.shard = 0;
     }
 
     public HttpDeadlineToken(int slot, int generation, HttpDeadlineSlot slotRef) {
+        this.slot = slot;
+        this.generation = generation;
+        this.disarmed = false;
+        this.slotRef = slotRef;
+        this.shard = 0;
+    }
+
+    internal HttpDeadlineToken(int shard, int slot, int generation, HttpDeadlineSlot slotRef) {
+        this.shard = shard;
         this.slot = slot;
         this.generation = generation;
         this.disarmed = false;

@@ -366,9 +366,36 @@ public class TcpClient : IDisposable {
         return buf;
     }
 
-    private static List<string> recvPool = new List<string>();
+    private static const int RecvStripeCount = 16;
+    private static TcpRecvStripe[] recvStripes = TcpClient.MakeRecvStripes();
     private static int recvPoolSize = 65536;
-    private static int recvPoolMax = 1024;
+    private static int recvPoolMaxPerStripe = 64; // 16 * 64 = 1024 total
+
+    private static TcpRecvStripe[] MakeRecvStripes() {
+        TcpRecvStripe[] arr = new TcpRecvStripe[TcpClient.RecvStripeCount];
+        for (int i = 0; i < arr.Length; i = i + 1) {
+            arr[i] = new TcpRecvStripe();
+        }
+        return arr;
+    }
+
+    private static int RecvStripeIndex() {
+        long tid = Thread.CurrentId();
+        long h = (tid ^ (tid >> 4) ^ (tid >> 8)) * 2654435761L;
+        return (int)(h & (long)(TcpClient.RecvStripeCount - 1));
+    }
+
+    private static string? TryPopRecvStripe(TcpRecvStripe s) {
+        string? buf = null;
+        Mutex.Lock(s.mu);
+        int n = s.pool.Count;
+        if (n > 0) {
+            buf = s.pool[n - 1];
+            s.pool.RemoveAt(n - 1);
+        }
+        Mutex.Unlock(s.mu);
+        return buf;
+    }
 
     private static string AllocBuffer(int size) {
         if (size <= 0) { return ""; }
@@ -379,13 +406,13 @@ public class TcpClient : IDisposable {
 
     public static string RentRecvBuffer(int size) {
         if (size == TcpClient.recvPoolSize) {
-            lock (TcpClient.recvPool) {
-                int n = TcpClient.recvPool.Count;
-                if (n > 0) {
-                    string buf = TcpClient.recvPool[n - 1];
-                    TcpClient.recvPool.RemoveAt(n - 1);
-                    return buf;
-                }
+            TcpRecvStripe[] st = TcpClient.recvStripes;
+            if (st != null) {
+                int idx = TcpClient.RecvStripeIndex();
+                string? hit = TcpClient.TryPopRecvStripe(st[idx]);
+                if (hit != null) { return hit; }
+                hit = TcpClient.TryPopRecvStripe(st[(idx + 1) & 15]);
+                if (hit != null) { return hit; }
             }
         }
         // 必须分配为 ARC 托管字符串，避免原始 calloc 块被 str_release 误释放。
@@ -394,10 +421,14 @@ public class TcpClient : IDisposable {
 
     public static void ReturnRecvBuffer(string buf, int size) {
         if (buf == null || size != TcpClient.recvPoolSize) { return; }
-        lock (TcpClient.recvPool) {
-            if (TcpClient.recvPool.Count >= TcpClient.recvPoolMax) { return; }
-            TcpClient.recvPool.Add(buf);
+        TcpRecvStripe[] st = TcpClient.recvStripes;
+        if (st == null) { return; }
+        TcpRecvStripe s = st[TcpClient.RecvStripeIndex()];
+        Mutex.Lock(s.mu);
+        if (s.pool.Count < TcpClient.recvPoolMaxPerStripe) {
+            s.pool.Add(buf);
         }
+        Mutex.Unlock(s.mu);
     }
 
     public int Send(string data) { return Socket.SendString(this.sock, data); }
@@ -422,4 +453,30 @@ public class TcpClient : IDisposable {
     public bool IsConnected() { return this.connected; }
     public nint GetSocket() { return this.sock; }
     public void SetRecvBufferSize(int size) { this.recvBufSize = size; }
+}
+
+internal class TcpRecvStripe {
+    public nint mu;
+    public List<string> pool;
+    private long pad0;
+    private long pad1;
+    private long pad2;
+    private long pad3;
+    private long pad4;
+    private long pad5;
+    private long pad6;
+    private long pad7;
+
+    public TcpRecvStripe() {
+        this.mu = Mutex.Create();
+        this.pool = new List<string>();
+        this.pad0 = 0L;
+        this.pad1 = 0L;
+        this.pad2 = 0L;
+        this.pad3 = 0L;
+        this.pad4 = 0L;
+        this.pad5 = 0L;
+        this.pad6 = 0L;
+        this.pad7 = 0L;
+    }
 }

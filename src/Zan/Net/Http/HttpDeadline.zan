@@ -1,9 +1,15 @@
 using System;
 using System.Collections.Generic;
+using System.Threading;
 
 namespace Zan.Net.Http;
 
 public class HttpDeadline {
+    private static const int ShardCount = 16;
+    private static HttpDeadlineShard[] shards = HttpDeadline.MakeShards();
+    private static nint sweepMu = Mutex.Create();
+
+    // 保留旧公开字段以兼容 ABI；实际连接槽位分片存放在 shards 中消除全局锁竞争。
     public static List<HttpDeadlineSlot> slots = new List<HttpDeadlineSlot>();
     public static List<int> freeSlots = new List<int>();
     public static bool sweeping = false;
@@ -15,6 +21,31 @@ public class HttpDeadline {
     public static AtomicInt coarseNowMs = new AtomicInt(0);
     private static long sweepTask = 0;
 
+    private static HttpDeadlineShard[] MakeShards() {
+        HttpDeadlineShard[] arr = new HttpDeadlineShard[HttpDeadline.ShardCount];
+        for (int i = 0; i < arr.Length; i = i + 1) {
+            arr[i] = new HttpDeadlineShard();
+        }
+        return arr;
+    }
+
+    private static int ShardIndex() {
+        long tid = Thread.CurrentId();
+        long h = (tid ^ (tid >> 4) ^ (tid >> 8)) * 2654435761L;
+        return (int)(h & (long)(HttpDeadline.ShardCount - 1));
+    }
+
+    private static void EnsureSweeperRunning() {
+        if (sweepingFlag.Load() != 0) { return; }
+        Mutex.Lock(sweepMu);
+        if (!sweeping && activeAtomic.Load() > 0) {
+            sweeping = true;
+            sweepingFlag.Store(1);
+            sweepTask = Task.Spawn(HttpDeadline.Sweep());
+        }
+        Mutex.Unlock(sweepMu);
+    }
+
     // 注册一个连接并返回带 generation 的 token；
     // 截止时间被禁用（timeoutMs <= 0）时返回 null。
     public static HttpDeadlineToken? Arm(nint sock, int timeoutMs) {
@@ -25,53 +56,49 @@ public class HttpDeadline {
     // totalMs <= 0 表示不设总预算。
     public static HttpDeadlineToken? Arm(nint sock, int timeoutMs, int totalMs) {
         if (timeoutMs <= 0 && totalMs <= 0) { return null; }
-        List<HttpDeadlineSlot> s = HttpDeadline.slots;
-        if (s == null) { return null; }
-        lock (s) {
-            nowMs = Stopwatch.GetMilliseconds();
-            coarseNowMs.Store(nowMs);
-            int phase = timeoutMs;
-            if (phase <= 0) { phase = totalMs; }
-            if (totalMs > 0 && phase > totalMs) { phase = totalMs; }
-            int slot;
-            int n = freeSlots.Count;
-            if (n > 0) {
-                slot = freeSlots[n - 1];
-                freeSlots.RemoveAt(n - 1);
-                HttpDeadlineSlot old = s[slot];
-                lock (old) {
-                    old.generation = old.generation + 1;
-                    if (old.generation <= 0) { old.generation = 1; }
-                    old.sock = sock;
-                    old.deadline = nowMs + phase;
-                    old.fired = false;
-                    old.active = true;
-                    old.paused = false;
-                    old.totalDeadline = totalMs > 0 ? nowMs + totalMs : 0;
-                    old.deadlineMs.Store(old.deadline);
-                    old.firedFlag.Store(0);
-                    old.stateGen.Store((((long)old.generation) << 1) | (long)1);
-                }
-            } else {
-                HttpDeadlineSlot created = new HttpDeadlineSlot(sock, nowMs + phase);
-                if (totalMs > 0) { created.totalDeadline = nowMs + totalMs; }
-                s.Add(created);
-                slot = s.Count - 1;
-            }
-            activeCount = activeCount + 1;
-            long _aa = activeAtomic.Add(1);
-            HttpDeadlineSlot slotObj = s[slot];
-            HttpDeadlineToken token = new HttpDeadlineToken(slot,
-                slotObj.generation, slotObj);
-            if (!sweeping) {
-                // sweeping 只在锁内读写；StopSweeping 在发现新连接时会
-                // 重新启动扫描器，避免最后一次 sweep 与 Arm 之间丢唤醒。
-                sweeping = true;
-                sweepingFlag.Store(1);
-                sweepTask = Task.Spawn(HttpDeadline.Sweep());
-            }
-            return token;
+        HttpDeadlineShard[] sh = HttpDeadline.shards;
+        if (sh == null) { return null; }
+        int shardIdx = HttpDeadline.ShardIndex();
+        HttpDeadlineShard shard = sh[shardIdx];
+        long now = Stopwatch.GetMilliseconds();
+        coarseNowMs.Store(now);
+        int phase = timeoutMs;
+        if (phase <= 0) { phase = totalMs; }
+        if (totalMs > 0 && phase > totalMs) { phase = totalMs; }
+
+        int slot;
+        HttpDeadlineSlot slotObj;
+        int gen;
+        Mutex.Lock(shard.mu);
+        int n = shard.freeSlots.Count;
+        if (n > 0) {
+            slot = shard.freeSlots[n - 1];
+            shard.freeSlots.RemoveAt(n - 1);
+            slotObj = shard.slots[slot];
+            slotObj.generation = slotObj.generation + 1;
+            if (slotObj.generation <= 0) { slotObj.generation = 1; }
+            gen = slotObj.generation;
+            slotObj.sock = sock;
+            slotObj.deadline = now + phase;
+            slotObj.fired = false;
+            slotObj.active = true;
+            slotObj.paused = false;
+            slotObj.totalDeadline = totalMs > 0 ? now + totalMs : 0;
+            slotObj.deadlineMs.Store(slotObj.deadline);
+            slotObj.firedFlag.Store(0);
+            slotObj.stateGen.Store((((long)gen) << 1) | (long)1);
+        } else {
+            slotObj = new HttpDeadlineSlot(sock, now + phase);
+            if (totalMs > 0) { slotObj.totalDeadline = now + totalMs; }
+            shard.slots.Add(slotObj);
+            slot = shard.slots.Count - 1;
+            gen = slotObj.generation;
         }
+        Mutex.Unlock(shard.mu);
+
+        long _aa = activeAtomic.Add(1);
+        HttpDeadline.EnsureSweeperRunning();
+        return new HttpDeadlineToken(shardIdx, slot, gen, slotObj);
     }
 
     // 为 token 重启阶段窗口。阶段预算为非正值时仍保留
@@ -114,40 +141,40 @@ public class HttpDeadline {
             }
             return;
         }
-        List<HttpDeadlineSlot> s = HttpDeadline.slots;
-        if (s == null) { return; }
+        HttpDeadlineShard[] sh = HttpDeadline.shards;
+        if (sh == null || token.shard < 0 || token.shard >= sh.Length) { return; }
+        HttpDeadlineShard shard = sh[token.shard];
         nint expiredSock = -1;
-        lock (s) {
-            if (token.disarmed || token.slot < 0 || token.slot >= s.Count) { return; }
-            HttpDeadlineSlot slot = s[token.slot];
-            if (!slot.active || slot.generation != token.generation) { return; }
-            // Sweep 已经触发时不能被阶段切换重新武装；否则发送阶段
-            // 的超时可能在 await 返回后被 Touch 清掉。
-            if (slot.fired || slot.firedFlag.Load() != 0) { return; }
-            nowMs = Stopwatch.GetMilliseconds();
-            // 在扫描器尚未轮到本槽位时也要观察到过期，避免一次迟到的
-            // 收包把已经耗尽的窗口重新推到未来。
-            long cur = slot.deadlineMs.Load();
-            if (nowMs >= cur) {
-                if (slot.firedFlag.CompareExchange(0, 1) == 0) {
-                    slot.deadline = nowMs + 3600000;
-                    slot.deadlineMs.Store(slot.deadline);
-                    slot.fired = true;
-                    expiredSock = slot.sock;
+        Mutex.Lock(shard.mu);
+        if (!token.disarmed && token.slot >= 0 && token.slot < shard.slots.Count) {
+            HttpDeadlineSlot slot = shard.slots[token.slot];
+            if (slot.active && slot.generation == token.generation
+                && !slot.fired && slot.firedFlag.Load() == 0) {
+                long now = Stopwatch.GetMilliseconds();
+                long cur = slot.deadlineMs.Load();
+                if (now >= cur) {
+                    if (slot.firedFlag.CompareExchange(0, 1) == 0) {
+                        slot.deadline = now + 3600000;
+                        slot.deadlineMs.Store(slot.deadline);
+                        slot.fired = true;
+                        expiredSock = slot.sock;
+                    }
+                } else {
+                    long next = 0;
+                    if (timeoutMs > 0) { next = now + timeoutMs; }
+                    if (slot.totalDeadline > 0
+                        && (next <= 0 || next > slot.totalDeadline)) {
+                        next = slot.totalDeadline;
+                    }
+                    if (next > 0) {
+                        slot.deadline = next;
+                        slot.deadlineMs.Store(next);
+                        slot.fired = false;
+                    }
                 }
-            } else {
-                long next = 0;
-                if (timeoutMs > 0) { next = nowMs + timeoutMs; }
-                if (slot.totalDeadline > 0
-                    && (next <= 0 || next > slot.totalDeadline)) {
-                    next = slot.totalDeadline;
-                }
-                if (next <= 0) { return; }
-                slot.deadline = next;
-                slot.deadlineMs.Store(next);
-                slot.fired = false;
             }
         }
+        Mutex.Unlock(shard.mu);
         if (expiredSock >= 0) { Socket.ShutdownBoth(expiredSock); }
     }
 
@@ -160,24 +187,31 @@ public class HttpDeadline {
             long expectedGen = (((long)token.generation) << 1) | (long)1;
             return fast.stateGen.Load() == expectedGen && fast.firedFlag.Load() != 0;
         }
-        List<HttpDeadlineSlot> s = HttpDeadline.slots;
-        if (s == null) { return false; }
-        lock (s) {
-            if (token.disarmed || token.slot < 0 || token.slot >= s.Count) { return false; }
-            HttpDeadlineSlot slot = s[token.slot];
-            return slot.active && slot.generation == token.generation
+        HttpDeadlineShard[] sh = HttpDeadline.shards;
+        if (sh == null || token.shard < 0 || token.shard >= sh.Length) { return false; }
+        HttpDeadlineShard shard = sh[token.shard];
+        bool res = false;
+        Mutex.Lock(shard.mu);
+        if (!token.disarmed && token.slot >= 0 && token.slot < shard.slots.Count) {
+            HttpDeadlineSlot slot = shard.slots[token.slot];
+            res = slot.active && slot.generation == token.generation
                 && (slot.fired || slot.firedFlag.Load() != 0);
         }
+        Mutex.Unlock(shard.mu);
+        return res;
     }
 
-    // 暂停连接级 token 而不回收槽位（供 keep-alive 连接跨请求复用，仅锁单槽无全局竞争）。
+    // 暂停连接级 token 而不回收槽位（供 keep-alive 连接跨请求复用，仅锁所属分片无全局竞争）。
     public static void Pause(HttpDeadlineToken? token) {
         if (token == null || token.disarmed) { return; }
-        HttpDeadlineSlot? slot = token.slotRef;
-        if (slot != null) {
-            bool decremented = false;
-            lock (slot) {
-                if (token.disarmed || !slot.active || slot.generation != token.generation) { return; }
+        HttpDeadlineShard[] sh = HttpDeadline.shards;
+        if (sh == null || token.shard < 0 || token.shard >= sh.Length) { return; }
+        HttpDeadlineShard shard = sh[token.shard];
+        bool decremented = false;
+        Mutex.Lock(shard.mu);
+        if (!token.disarmed && token.slot >= 0 && token.slot < shard.slots.Count) {
+            HttpDeadlineSlot slot = shard.slots[token.slot];
+            if (slot.active && slot.generation == token.generation) {
                 slot.stateGen.Store(((long)slot.generation) << 1);
                 slot.active = false;
                 slot.paused = true;
@@ -186,29 +220,12 @@ public class HttpDeadline {
                 slot.firedFlag.Store(0);
                 decremented = true;
             }
-            if (decremented) { long _aa = activeAtomic.Add(-1); }
-            return;
         }
-        List<HttpDeadlineSlot> s = HttpDeadline.slots;
-        if (s == null) { return; }
-        lock (s) {
-            if (token.disarmed || token.slot < 0 || token.slot >= s.Count) { return; }
-            HttpDeadlineSlot sl = s[token.slot];
-            lock (sl) {
-                if (!sl.active || sl.generation != token.generation) { return; }
-                sl.stateGen.Store(((long)sl.generation) << 1);
-                sl.active = false;
-                sl.paused = true;
-                sl.sock = -1;
-                sl.fired = false;
-                sl.firedFlag.Store(0);
-            }
-            activeCount = activeCount - 1;
-            long _aa = activeAtomic.Add(-1);
-        }
+        Mutex.Unlock(shard.mu);
+        if (decremented) { long _aa = activeAtomic.Add(-1); }
     }
 
-    // 重新武装已暂停的连接级 token（仅锁单槽）；若不可复用则回退到 Arm。
+    // 重新武装已暂停的连接级 token（仅锁所属分片）；若不可复用则回退到 Arm。
     public static HttpDeadlineToken? Rearm(HttpDeadlineToken? token, nint sock, int timeoutMs, int totalMs) {
         if (timeoutMs <= 0 && totalMs <= 0) {
             if (token != null) { HttpDeadline.Pause(token); }
@@ -217,11 +234,14 @@ public class HttpDeadline {
         if (token == null || token.disarmed) {
             return HttpDeadline.Arm(sock, timeoutMs, totalMs);
         }
-        HttpDeadlineSlot? slot = token.slotRef;
-        if (slot != null) {
+        HttpDeadlineShard[] sh = HttpDeadline.shards;
+        if (sh != null && token.shard >= 0 && token.shard < sh.Length) {
+            HttpDeadlineShard shard = sh[token.shard];
             bool rearmed = false;
-            lock (slot) {
-                if (!token.disarmed && slot.generation == token.generation && slot.paused) {
+            Mutex.Lock(shard.mu);
+            if (!token.disarmed && token.slot >= 0 && token.slot < shard.slots.Count) {
+                HttpDeadlineSlot slot = shard.slots[token.slot];
+                if (slot.generation == token.generation && slot.paused) {
                     long now = Stopwatch.GetMilliseconds();
                     coarseNowMs.Store(now);
                     int phase = timeoutMs;
@@ -242,20 +262,10 @@ public class HttpDeadline {
                     rearmed = true;
                 }
             }
+            Mutex.Unlock(shard.mu);
             if (rearmed) {
                 long _aa = activeAtomic.Add(1);
-                if (sweepingFlag.Load() == 0) {
-                    List<HttpDeadlineSlot> s = HttpDeadline.slots;
-                    if (s != null) {
-                        lock (s) {
-                            if (!sweeping && activeAtomic.Load() > 0) {
-                                sweeping = true;
-                                sweepingFlag.Store(1);
-                                sweepTask = Task.Spawn(HttpDeadline.Sweep());
-                            }
-                        }
-                    }
-                }
+                HttpDeadline.EnsureSweeperRunning();
                 return token;
             }
         }
@@ -264,73 +274,75 @@ public class HttpDeadline {
 
     // 连接结束时释放 token；重复释放安全，旧 token 不能释放新连接。
     public static void Disarm(HttpDeadlineToken? token) {
-        if (token == null) { return; }
-        List<HttpDeadlineSlot> s = HttpDeadline.slots;
-        if (s == null) { return; }
-        lock (s) {
-            if (token.disarmed) { return; }
+        if (token == null || token.disarmed) { return; }
+        HttpDeadlineShard[] sh = HttpDeadline.shards;
+        if (sh == null || token.shard < 0 || token.shard >= sh.Length) { return; }
+        HttpDeadlineShard shard = sh[token.shard];
+        bool wasActive = false;
+        Mutex.Lock(shard.mu);
+        if (!token.disarmed) {
             token.disarmed = true;
-            if (token.slot < 0 || token.slot >= s.Count) { return; }
-            HttpDeadlineSlot slot = s[token.slot];
-            bool wasActive = false;
-            bool wasTracked = false;
-            lock (slot) {
-                if (slot.generation != token.generation) { return; }
-                if (slot.active) {
-                    slot.stateGen.Store(((long)slot.generation) << 1);
-                    slot.active = false;
-                    slot.paused = false;
-                    slot.sock = -1;
-                    slot.fired = false;
-                    slot.firedFlag.Store(0);
-                    wasActive = true;
-                    wasTracked = true;
-                } else if (slot.paused) {
-                    slot.paused = false;
-                    wasTracked = true;
+            if (token.slot >= 0 && token.slot < shard.slots.Count) {
+                HttpDeadlineSlot slot = shard.slots[token.slot];
+                if (slot.generation == token.generation) {
+                    bool wasTracked = false;
+                    if (slot.active) {
+                        slot.stateGen.Store(((long)slot.generation) << 1);
+                        slot.active = false;
+                        slot.paused = false;
+                        slot.sock = -1;
+                        slot.fired = false;
+                        slot.firedFlag.Store(0);
+                        wasActive = true;
+                        wasTracked = true;
+                    } else if (slot.paused) {
+                        slot.paused = false;
+                        wasTracked = true;
+                    }
+                    if (wasTracked) {
+                        shard.freeSlots.Add(token.slot);
+                    }
                 }
             }
-            if (wasActive) {
-                activeCount = activeCount - 1;
-                long _aa = activeAtomic.Add(-1);
-            }
-            if (wasTracked) {
-                freeSlots.Add(token.slot);
-            }
+        }
+        Mutex.Unlock(shard.mu);
+        if (wasActive) {
+            long _aa = activeAtomic.Add(-1);
         }
     }
 
     // 单次扫描：刷新粗粒度时钟并对过期连接执行挂断
     // （shutdown 而非 close，见类文档）。返回是否仍有活动 token。
     public static bool SweepOnce() {
-        List<HttpDeadlineSlot> s = HttpDeadline.slots;
-        if (s == null) { return false; }
+        HttpDeadlineShard[] sh = HttpDeadline.shards;
+        if (sh == null) { return false; }
         List<nint>? expired = null;
-        bool hasActive = false;
-        lock (s) {
-            nowMs = Stopwatch.GetMilliseconds();
-            coarseNowMs.Store(nowMs);
-            int n = s.Count;
+        long now = Stopwatch.GetMilliseconds();
+        nowMs = now;
+        coarseNowMs.Store(now);
+        for (int si = 0; si < sh.Length; si = si + 1) {
+            HttpDeadlineShard shard = sh[si];
+            if (shard == null) { continue; }
+            Mutex.Lock(shard.mu);
+            int n = shard.slots.Count;
             for (int i = 0; i < n; i = i + 1) {
-                HttpDeadlineSlot slot = s[i];
+                HttpDeadlineSlot slot = shard.slots[i];
                 if (!slot.active) { continue; }
-                lock (slot) {
-                    nint sock = slot.sock;
-                    if (slot.active && sock >= 0 && slot.firedFlag.Load() == 0) {
-                        long cur = slot.deadlineMs.Load();
-                        if (nowMs >= cur && slot.firedFlag.CompareExchange(0, 1) == 0) {
-                            // fired 保持到归属者查询/Disarm；generation 防止旧 token
-                            // 在槽位复用后误触碰新连接。
-                            slot.deadline = nowMs + 3600000;
-                            slot.deadlineMs.Store(slot.deadline);
-                            slot.fired = true;
-                            if (expired == null) { expired = new List<nint>(); }
-                            expired.Add(sock);
-                        }
+                nint sock = slot.sock;
+                if (sock >= 0 && slot.firedFlag.Load() == 0) {
+                    long cur = slot.deadlineMs.Load();
+                    if (now >= cur && slot.firedFlag.CompareExchange(0, 1) == 0) {
+                        // fired 保持到归属者查询/Disarm；generation 防止旧 token
+                        // 在槽位复用后误触碰新连接。
+                        slot.deadline = now + 3600000;
+                        slot.deadlineMs.Store(slot.deadline);
+                        slot.fired = true;
+                        if (expired == null) { expired = new List<nint>(); }
+                        expired.Add(sock);
                     }
                 }
             }
-            hasActive = activeAtomic.Load() > 0;
+            Mutex.Unlock(shard.mu);
         }
         // 在锁外执行系统调用 shutdown，避免阻塞其他连接的 Arm/Disarm。
         if (expired != null) {
@@ -338,7 +350,7 @@ public class HttpDeadline {
                 Socket.ShutdownBoth(expired[i]);
             }
         }
-        return hasActive;
+        return activeAtomic.Load() > 0;
     }
 
     // 每秒扫描一次的常驻协程；只在有活动 token 时存活。
@@ -347,20 +359,48 @@ public class HttpDeadline {
     public static async void Sweep() {
         while (true) {
             await Task.Delay(1000);
-            List<HttpDeadlineSlot> s = HttpDeadline.slots;
-            if (s == null) { return; }
+            if (HttpDeadline.shards == null) { return; }
             bool live = HttpDeadline.SweepOnce();
             if (live) { continue; }
-            lock (s) {
-                sweeping = false;
-                sweepingFlag.Store(0);
-                if (activeAtomic.Load() > 0) {
-                    sweeping = true;
-                    sweepingFlag.Store(1);
-                    continue;
-                }
-                return;
+            Mutex.Lock(sweepMu);
+            sweeping = false;
+            sweepingFlag.Store(0);
+            if (activeAtomic.Load() > 0) {
+                sweeping = true;
+                sweepingFlag.Store(1);
+                Mutex.Unlock(sweepMu);
+                continue;
             }
+            Mutex.Unlock(sweepMu);
+            return;
         }
+    }
+}
+
+internal class HttpDeadlineShard {
+    public nint mu;
+    public List<HttpDeadlineSlot> slots;
+    public List<int> freeSlots;
+    private long pad0;
+    private long pad1;
+    private long pad2;
+    private long pad3;
+    private long pad4;
+    private long pad5;
+    private long pad6;
+    private long pad7;
+
+    public HttpDeadlineShard() {
+        this.mu = Mutex.Create();
+        this.slots = new List<HttpDeadlineSlot>();
+        this.freeSlots = new List<int>();
+        this.pad0 = 0L;
+        this.pad1 = 0L;
+        this.pad2 = 0L;
+        this.pad3 = 0L;
+        this.pad4 = 0L;
+        this.pad5 = 0L;
+        this.pad6 = 0L;
+        this.pad7 = 0L;
     }
 }

@@ -49,15 +49,17 @@ public static class SlabBufferPool {
     }
 
     private static byte[]? TryPopStripe(SlabPoolStripe stripe, int sizeClass) {
-        lock (stripe) {
-            if (sizeClass == SlabBufferPool.Slab4K) {
-                return SlabBufferPool.PopLast(stripe.pool4k);
-            }
-            if (sizeClass == SlabBufferPool.Slab16K) {
-                return SlabBufferPool.PopLast(stripe.pool16k);
-            }
-            return SlabBufferPool.PopLast(stripe.pool64k);
+        byte[]? slab = null;
+        Mutex.Lock(stripe.mu);
+        if (sizeClass == SlabBufferPool.Slab4K) {
+            slab = SlabBufferPool.PopLast(stripe.pool4k);
+        } else if (sizeClass == SlabBufferPool.Slab16K) {
+            slab = SlabBufferPool.PopLast(stripe.pool16k);
+        } else {
+            slab = SlabBufferPool.PopLast(stripe.pool64k);
         }
+        Mutex.Unlock(stripe.mu);
+        return slab;
     }
 
     private static void TryPushUnique(List<byte[]> list, int cap, byte[] slab) {
@@ -103,15 +105,15 @@ public static class SlabBufferPool {
         SlabPoolStripe[] st = SlabBufferPool.stripes;
         if (st == null) { return; }
         SlabPoolStripe stripe = st[SlabBufferPool.StripeIndex()];
-        lock (stripe) {
-            if (len == SlabBufferPool.Slab4K) {
-                SlabBufferPool.TryPushUnique(stripe.pool4k, SlabBufferPool.Max4KPerStripe, slab);
-            } else if (len == SlabBufferPool.Slab16K) {
-                SlabBufferPool.TryPushUnique(stripe.pool16k, SlabBufferPool.Max16KPerStripe, slab);
-            } else {
-                SlabBufferPool.TryPushUnique(stripe.pool64k, SlabBufferPool.Max64KPerStripe, slab);
-            }
+        Mutex.Lock(stripe.mu);
+        if (len == SlabBufferPool.Slab4K) {
+            SlabBufferPool.TryPushUnique(stripe.pool4k, SlabBufferPool.Max4KPerStripe, slab);
+        } else if (len == SlabBufferPool.Slab16K) {
+            SlabBufferPool.TryPushUnique(stripe.pool16k, SlabBufferPool.Max16KPerStripe, slab);
+        } else {
+            SlabBufferPool.TryPushUnique(stripe.pool64k, SlabBufferPool.Max64KPerStripe, slab);
         }
+        Mutex.Unlock(stripe.mu);
     }
 
     // 清空所有条带的缓存页，主动归还空闲内存给运行时以抑制 RSS 占用。
@@ -121,11 +123,11 @@ public static class SlabBufferPool {
         for (int i = 0; i < st.Length; i = i + 1) {
             SlabPoolStripe stripe = st[i];
             if (stripe == null) { continue; }
-            lock (stripe) {
-                stripe.pool4k.Clear();
-                stripe.pool16k.Clear();
-                stripe.pool64k.Clear();
-            }
+            Mutex.Lock(stripe.mu);
+            stripe.pool4k.Clear();
+            stripe.pool16k.Clear();
+            stripe.pool64k.Clear();
+            Mutex.Unlock(stripe.mu);
         }
     }
 
@@ -137,9 +139,9 @@ public static class SlabBufferPool {
         for (int i = 0; i < st.Length; i = i + 1) {
             SlabPoolStripe stripe = st[i];
             if (stripe == null) { continue; }
-            lock (stripe) {
-                total = total + stripe.pool4k.Count + stripe.pool16k.Count + stripe.pool64k.Count;
-            }
+            Mutex.Lock(stripe.mu);
+            total = total + stripe.pool4k.Count + stripe.pool16k.Count + stripe.pool64k.Count;
+            Mutex.Unlock(stripe.mu);
         }
         return total;
     }
@@ -152,25 +154,44 @@ public static class SlabBufferPool {
         for (int i = 0; i < st.Length; i = i + 1) {
             SlabPoolStripe stripe = st[i];
             if (stripe == null) { continue; }
-            lock (stripe) {
-                bytes = bytes
-                    + (long)stripe.pool4k.Count * (long)SlabBufferPool.Slab4K
-                    + (long)stripe.pool16k.Count * (long)SlabBufferPool.Slab16K
-                    + (long)stripe.pool64k.Count * (long)SlabBufferPool.Slab64K;
-            }
+            Mutex.Lock(stripe.mu);
+            bytes = bytes
+                + (long)stripe.pool4k.Count * (long)SlabBufferPool.Slab4K
+                + (long)stripe.pool16k.Count * (long)SlabBufferPool.Slab16K
+                + (long)stripe.pool64k.Count * (long)SlabBufferPool.Slab64K;
+            Mutex.Unlock(stripe.mu);
         }
         return bytes;
     }
 }
 
 internal class SlabPoolStripe {
+    public nint mu;
     public List<byte[]> pool4k;
     public List<byte[]> pool16k;
     public List<byte[]> pool64k;
+    // 64B 缓存行填充：避免相邻条带在多核并发借还时触发伪共享。
+    private long pad0;
+    private long pad1;
+    private long pad2;
+    private long pad3;
+    private long pad4;
+    private long pad5;
+    private long pad6;
+    private long pad7;
 
     public SlabPoolStripe() {
+        this.mu = Mutex.Create();
         this.pool4k = new List<byte[]>();
         this.pool16k = new List<byte[]>();
         this.pool64k = new List<byte[]>();
+        this.pad0 = 0L;
+        this.pad1 = 0L;
+        this.pad2 = 0L;
+        this.pad3 = 0L;
+        this.pad4 = 0L;
+        this.pad5 = 0L;
+        this.pad6 = 0L;
+        this.pad7 = 0L;
     }
 }
