@@ -106,6 +106,7 @@ public class TcpClient : IDisposable {
             }
             int err = await Socket.ConnectSockAddrAsync(sock, rec, saLen, remain);
             if (err == 0) {
+                Socket.SetNoDelay(sock);
                 TcpClient client = new TcpClient();
                 client.sock = sock;
                 client.host = host;  // 保留原始主机名供 TLS SNI/校验证书使用
@@ -166,6 +167,7 @@ public class TcpClient : IDisposable {
             Socket.Close(s);
             return null;
         }
+        Socket.SetNoDelay(s);
         TcpClient client = new TcpClient();
         client.host = host;
         client.port = port;
