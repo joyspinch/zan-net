@@ -83,6 +83,7 @@ public partial class HttpClient : IDisposable {
     private HttpConnectionPool? pool;
     private string traceParent;
     private bool hostSafe;
+    private string? cachedHostLine;
     private string? cachedKeepAliveTail;
 
     // 安全打开 64 位 FileStream；打开失败返回 null（用于不抛异常的下载与进度路径）。
@@ -119,6 +120,7 @@ public partial class HttpClient : IDisposable {
         this.pool = HttpConnectionPool.CreateDefault();
         this.traceParent = "";
         this.hostSafe = HttpClient.IsHostSafe(host);
+        this.cachedHostLine = null;
         this.cachedKeepAliveTail = null;
     }
 
@@ -893,10 +895,157 @@ public partial class HttpClient : IDisposable {
         return stream;
     }
 
-    private byte[]? TryBuildFastRequestBytes(string method, string path, string body,
-                                            PooledHttpConnection channel, out int totalLen) {
+    // 将完整 HTTP/1.1 请求（请求行 + 头部 + 正文）零分配直写入连接复用 StringBuilder。
+    private void WriteRequestTo(StringBuilder sb, string method, string path, string body,
+                                bool close, bool json) {
+        int bodyLen = body != null ? body.Length : 0;
+        bool methodOk = (method == "GET" || method == "POST" || method == "HEAD"
+            || method == "PUT" || method == "DELETE") || HttpClient.IsMethodSafe(method);
+        if (!methodOk || !this.hostSafe || !HttpClient.IsRequestTargetSafe(path)) {
+            throw new HttpRequestException("invalid HTTP method, host or request target");
+        }
+        bool hasCustom = this.defaultHeaders.Count > 0;
         string? tail = this.cachedKeepAliveTail;
-        if ((body == null || body.Length == 0) && tail != null
+        if (!json && bodyLen == 0 && !close && tail != null
+            && !hasCustom && this.callPolicy == null
+            && this.jar == null && (this.traceParent == null || this.traceParent.Length == 0)
+            && Activity.Current == null) {
+            sb.Append(method);
+            sb.Append(" ");
+            sb.Append(path);
+            sb.Append(tail);
+            return;
+        }
+        sb.Append(method);
+        sb.Append(" ");
+        sb.Append(path);
+        string? hostLine = this.cachedHostLine;
+        if ((!hasCustom || !this.HasHeaderName("Host")) && hostLine != null) {
+            sb.Append(hostLine);
+        } else {
+            sb.Append(" HTTP/1.1\r\n");
+            if (!hasCustom || !this.HasHeaderName("Host")) {
+                sb.Append("Host: ");
+                sb.Append(this.host);
+                if ((this.useTls && this.port != NetConstants.PortHttps)
+                    || (!this.useTls && this.port != NetConstants.PortHttp)) {
+                    sb.Append(":");
+                    sb.Append(this.port);
+                }
+                sb.Append("\r\n");
+            }
+        }
+        if (hasCustom) {
+            int hc = this.defaultHeaders.Count;
+            for (int i = 0; i < hc; i = i + 1) {
+                string header = this.defaultHeaders[i];
+                if (json && header.Length > 12 && header[12] == 58
+                    && HttpClient.AsciiNameEquals(header, "Content-Type", 12)) { continue; }
+                sb.Append(header);
+                sb.Append("\r\n");
+            }
+        }
+        if (json) { sb.Append("Content-Type: application/json\r\n"); }
+        ExternalCallPolicy? cp = this.callPolicy;
+        if (cp != null && cp.IsIdempotent()
+            && (!hasCustom || !this.HasHeaderName("Idempotency-Key"))) {
+            sb.Append("Idempotency-Key: ");
+            sb.Append(cp.IdempotencyKey());
+            sb.Append("\r\n");
+        }
+        if (bodyLen > 0) {
+            sb.Append("Content-Length: ");
+            sb.Append(bodyLen);
+            sb.Append("\r\n");
+            if (!json && (!hasCustom || !this.HasHeaderName("Content-Type"))) {
+                sb.Append("Content-Type: application/x-www-form-urlencoded\r\n");
+            }
+        }
+        CookieJar? j = this.jar;
+        if (j != null && (!hasCustom || !this.HasHeaderName("Cookie"))) {
+            string cookies = j.HeaderValue(this.host, path, this.useTls);
+            if (cookies.Length > 0) {
+                sb.Append("Cookie: ");
+                sb.Append(cookies);
+                sb.Append("\r\n");
+            }
+        }
+        if (close) {
+            sb.Append("Connection: close\r\n");
+        } else {
+            sb.Append("Connection: keep-alive\r\n");
+        }
+        if (!hasCustom || !this.HasHeaderName("traceparent")) {
+            string tp = this.traceParent;
+            if (tp == null || tp.Length == 0) {
+                Activity? act = Activity.Current;
+                if (act != null) {
+                    tp = act.ToTraceParent();
+                }
+            }
+            if (tp != null && tp.Length > 0) {
+                sb.Append("traceparent: ");
+                sb.Append(tp);
+                sb.Append("\r\n");
+            }
+        }
+        sb.Append("\r\n");
+        if (bodyLen > 0 && body != null) {
+            sb.Append(body);
+        }
+    }
+
+    // 非 async 同步直发辅助：确保 StringView 仅驻留寄存器而不进入 async 状态机帧。
+    // 返回 true 表示同步阶段已结束（sent == reqSb.Length 成功，否则失败）；
+    // 返回 false 表示遇到 EAGAIN，需调用 FinishSendSbAsync 续发剩余字节。
+    private static bool TrySendSbSync(PooledHttpConnection channel, StringBuilder reqSb,
+                                      out int sent, out int tlsAlreadyEnc) {
+        StringView reqView = reqSb.AsView();
+        int reqLen = reqView.length;
+        tlsAlreadyEnc = 0;
+        TlsStream? ts = channel.tls;
+        if (ts != null) {
+            long syncRes = ts.TrySendViewSyncRaw(reqView);
+            if (syncRes >= 0L) {
+                sent = (int)syncRes;
+                return true;
+            }
+            if (syncRes == -1L) {
+                sent = -1;
+                return true;
+            }
+            tlsAlreadyEnc = (int)((-syncRes) - 2L);
+            sent = 0;
+            return false;
+        }
+        int syncSent = 0;
+        if (channel.conn.TrySendViewSync(reqView, out syncSent)) {
+            sent = syncSent;
+            return true;
+        }
+        sent = syncSent;
+        return false;
+    }
+
+    private static async int FinishSendSbAsync(PooledHttpConnection channel, StringBuilder reqSb,
+                                               int tcpSent, int tlsAlreadyEnc) {
+        StringView reqView = reqSb.AsView();
+        int reqLen = reqView.length;
+        TlsStream? ts = channel.tls;
+        if (ts != null) {
+            int remSent = await ts.SendViewAsync(
+                reqView.Slice(tlsAlreadyEnc, reqLen - tlsAlreadyEnc));
+            return remSent >= 0 ? reqLen : -1;
+        }
+        int rem = await channel.conn.SendViewAsync(
+            reqView.Slice(tcpSent, reqLen - tcpSent));
+        return rem >= 0 ? tcpSent + rem : tcpSent;
+    }
+
+    private byte[]? TryBuildFastRequestBytes(string method, string path, string body, bool json,
+                                             PooledHttpConnection channel, out int totalLen) {
+        string? tail = this.cachedKeepAliveTail;
+        if (!json && (body == null || body.Length == 0) && tail != null
             && this.defaultHeaders.Count == 0 && this.callPolicy == null
             && this.jar == null && (this.traceParent == null || this.traceParent.Length == 0)
             && Activity.Current == null) {
@@ -924,15 +1073,15 @@ public partial class HttpClient : IDisposable {
     // 发送请求并返回解析后的响应，使调用者可以看到
     // 状态行和头部，而不只是正文：来自网关的 502
     // 与一个负载古怪的 200 响应本来无法区分。
-    public async HttpResponse SendAsync(string method, string path, string body) {
+    public async HttpResponse SendAsync(string method, string path, string body, bool json = false) {
         if (this.callPolicy != null) {
-            HttpResponse response = await this.RequestAsync(method, path, body);
+            HttpResponse response = await this.RequestAsync(method, path, body, json);
             return this.ApplyContentEncoding(response);
         }
         this.FreezeSecurity();
         HttpConnectionPool? poolRef = this.pool;
         if (!this.keepAliveEnabled || poolRef == null) {
-            HttpResponse unpooled = await this.RequestUnpooledAsync(method, path, body);
+            HttpResponse unpooled = await this.RequestUnpooledAsync(method, path, body, json);
             return this.ApplyContentEncoding(unpooled);
         }
         HttpConnectionPool requestPool = poolRef;
@@ -947,7 +1096,7 @@ public partial class HttpClient : IDisposable {
                     chOpt = await requestPool.RentOrPermitAsync(this.ConnectBudget());
                 } catch (HttpRequestException e) {
                     if (requestPool.AllowsOverflow()) {
-                        HttpResponse ov = await this.RequestUnpooledAsync(method, path, body);
+                        HttpResponse ov = await this.RequestUnpooledAsync(method, path, body, json);
                         return this.ApplyContentEncoding(ov);
                     }
                     throw e;
@@ -969,17 +1118,19 @@ public partial class HttpClient : IDisposable {
             bool keep = false;
             try {
                 int reqLen = 0;
-                byte[]? reqBytes = this.TryBuildFastRequestBytes(method, path, body, channel, out reqLen);
-                string? reqOwned = null;
+                byte[]? reqBytes = this.TryBuildFastRequestBytes(method, path, body, json, channel, out reqLen);
+                StringBuilder? reqSb = null;
                 if (reqBytes == null) {
-                    string ro = this.BuildRequest(method, path, body, false);
-                    reqOwned = ro;
-                    reqLen = ro.Length;
+                    StringBuilder sb = channel.RentReqSb();
+                    this.WriteRequestTo(sb, method, path, body, false, json);
+                    reqSb = sb;
+                    reqLen = sb.Length;
                 }
                 watch = HttpDeadline.Rearm(channel.deadlineWatch, channel.conn.Sock(),
                     this.WriteBudget(), this.TotalBudget());
                 channel.deadlineWatch = watch;
                 int sent = 0;
+                bool writeSync = true;
                 if (reqBytes != null) {
                     TlsStream? ts = channel.tls;
                     if (ts != null) {
@@ -989,6 +1140,7 @@ public partial class HttpClient : IDisposable {
                         } else if (syncRes == -1L) {
                             sent = -1;
                         } else {
+                            writeSync = false;
                             int alreadyEnc = (int)((-syncRes) - 2L);
                             int remSent = await ts.SendBytesAsync(
                                 reqBytes, alreadyEnc, reqLen - alreadyEnc);
@@ -1001,13 +1153,18 @@ public partial class HttpClient : IDisposable {
                         } else if (sync < -1) {
                             sent = -1;
                         } else {
+                            writeSync = false;
                             int off = sync > 0 ? sync : 0;
                             int remSent = await channel.conn.SendBytesAsync(reqBytes, off, reqLen - off);
                             sent = off + (remSent > 0 ? remSent : 0);
                         }
                     }
-                } else if (reqOwned != null) {
-                    sent = await this.WriteTextRequest(channel, reqOwned);
+                } else if (reqSb != null) {
+                    int tlsAlreadyEnc = 0;
+                    if (!HttpClient.TrySendSbSync(channel, reqSb, out sent, out tlsAlreadyEnc)) {
+                        writeSync = false;
+                        sent = await HttpClient.FinishSendSbAsync(channel, reqSb, sent, tlsAlreadyEnc);
+                    }
                 }
                 bool writeOk = sent == reqLen;
                 if (!writeOk) {
@@ -1020,7 +1177,9 @@ public partial class HttpClient : IDisposable {
                 if (writeOk) {
                     HttpFramer? fr = channel.framer;
                     if (fr == null) { throw new HttpRequestException("channel framer missing"); }
-                    HttpDeadline.Touch(watch, this.ReadBudget());
+                    if (!writeSync) {
+                        HttpDeadline.Touch(watch, this.ReadBudget());
+                    }
                     int he = 0;
                     HttpResponse? resp = null;
                     while (true) {
@@ -1068,8 +1227,7 @@ public partial class HttpClient : IDisposable {
                             } else {
                                 await this.ReadEofBody(fr, he, limit, resp);
                             }
-                            string ce = resp.GetHeader("Content-Encoding");
-                            if (ce == null || ce.Length == 0) {
+                            if (!resp.hasContentEncoding) {
                                 resp.bodyBytesLen = 0;
                             } else {
                                 needContentDecode = true;

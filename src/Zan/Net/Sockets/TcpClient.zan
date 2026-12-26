@@ -278,6 +278,31 @@ public class TcpClient : IDisposable {
         return totalSent;
     }
 
+    // 同步非阻塞发送 StringView（零拷贝、零协程分配）：
+    // 全部发送完成返回 true 且 sent == view.length；连接错误返回 true 且 sent = -1；
+    // 遇到 EAGAIN 返回 false 且 sent 为已写出字节数 (>= 0)，调用方转入 SendViewAsync 续发。
+    public bool TrySendViewSync(StringView view, out int sent) {
+        if (view.ptr == (nint)0 || view.length <= 0) { sent = 0; return true; }
+        this.EnsureNonBlocking();
+        if (this.sock < 0) { sent = -1; return true; }
+        int len = view.length;
+        int totalSent = 0;
+        while (totalSent < len) {
+            int n = (int)Socket.ReactorSendPtr(this.sock, view.ptr + (nint)totalSent, (long)(len - totalSent), 0);
+            if (n > 0) {
+                totalSent = totalSent + n;
+            } else if (n == -1) {
+                sent = totalSent;
+                return false;
+            } else {
+                sent = -1;
+                return true;
+            }
+        }
+        sent = totalSent;
+        return true;
+    }
+
     public async int RecvPtrAsync(nint ptr, int maxLen) {
         this.EnsureNonBlocking();
         if (ptr == (nint)0 || maxLen <= 0) { return 0; }

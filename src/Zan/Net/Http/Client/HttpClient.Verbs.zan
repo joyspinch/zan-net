@@ -45,26 +45,26 @@ public partial class HttpClient {
 
     // 发送带有 application/json 格式的 POST 请求并返回响应体。
     public async string PostJsonAsync(string path, string json) {
-        HttpResponse resp = await RequestAsync("POST", path, json != null ? json : "", true);
-        return this.ApplyContentEncoding(resp).body;
+        HttpResponse resp = await this.SendAsync("POST", path, json != null ? json : "", true);
+        return resp.body;
     }
 
     // 发送带有 application/json 格式的 PUT 请求并返回响应体。
     public async string PutJsonAsync(string path, string json) {
-        HttpResponse resp = await RequestAsync("PUT", path, json != null ? json : "", true);
-        return this.ApplyContentEncoding(resp).body;
+        HttpResponse resp = await this.SendAsync("PUT", path, json != null ? json : "", true);
+        return resp.body;
     }
 
     // 发送带有 application/json 格式的 PATCH 请求并返回响应体。
     public async string PatchJsonAsync(string path, string json) {
-        HttpResponse resp = await RequestAsync("PATCH", path, json != null ? json : "", true);
-        return this.ApplyContentEncoding(resp).body;
+        HttpResponse resp = await this.SendAsync("PATCH", path, json != null ? json : "", true);
+        return resp.body;
     }
 
     // 发送带有 application/json 格式的 DELETE 请求并返回响应体。
     public async string DeleteJsonAsync(string path, string json) {
-        HttpResponse resp = await RequestAsync("DELETE", path, json != null ? json : "", true);
-        return this.ApplyContentEncoding(resp).body;
+        HttpResponse resp = await this.SendAsync("DELETE", path, json != null ? json : "", true);
+        return resp.body;
     }
 
     // 发送 HEAD 请求并返回 HttpResponse 响应对象 (RFC 7231 §4.3.2，仅包含标头)。

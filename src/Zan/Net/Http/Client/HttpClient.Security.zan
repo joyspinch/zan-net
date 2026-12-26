@@ -25,7 +25,8 @@ public partial class HttpClient {
                 bool includePort = (this.useTls && this.port != NetConstants.PortHttps)
                     || (!this.useTls && this.port != NetConstants.PortHttp);
                 string hostPort = includePort ? (this.host + ":" + Convert.ToString(this.port)) : this.host;
-                this.cachedKeepAliveTail = " HTTP/1.1\r\nHost: " + hostPort + "\r\nConnection: keep-alive\r\n\r\n";
+                this.cachedHostLine = " HTTP/1.1\r\nHost: " + hostPort + "\r\n";
+                this.cachedKeepAliveTail = this.cachedHostLine + "Connection: keep-alive\r\n\r\n";
             }
             this.securityFrozen = true;
             this.securityFrozenFlag.Store(1);
@@ -113,7 +114,7 @@ public partial class HttpClient {
     // 解码器没装 → 报错并说清缺什么；解码失败（返回 null）→ 报错。
     // 两种情况都不把压缩字节当正文交出去。
     private HttpResponse ApplyContentEncoding(HttpResponse resp) {
-        if (resp == null) { return resp; }
+        if (resp == null || !resp.hasContentEncoding) { return resp; }
         int status = resp.statusCode;
         if (status >= 100 && status < 200) { return resp; }
         if (status == 204 || status == 304) { return resp; }

@@ -166,8 +166,7 @@ public partial class HttpClient {
                 }
                 resp.bodyBytes = bytes;
             } else {
-                string ce = resp.GetHeader("Content-Encoding");
-                if (ce == null || ce.Length == 0) {
+                if (!resp.hasContentEncoding) {
                     resp.bodyBytesLen = 0;
                 }
             }

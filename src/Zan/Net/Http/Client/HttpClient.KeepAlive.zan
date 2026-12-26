@@ -38,38 +38,16 @@ public partial class HttpClient {
             HttpDeadlineToken? watch = null;
             bool keep = false;
             try {
-                string req = this.BuildRequest(method, path, body, false, json);
+                StringBuilder reqSb = channel.RentReqSb();
+                this.WriteRequestTo(reqSb, method, path, body, false, json);
+                int reqLen = reqSb.Length;
                 watch = HttpDeadline.Rearm(channel.deadlineWatch, channel.conn.Sock(),
                     this.WriteBudget(), this.TotalBudget());
                 channel.deadlineWatch = watch;
                 int sent = 0;
-                int reqLen = req.Length;
-                byte[] reqBytes = new byte[reqLen];
-                if (reqLen > 0) { Buffer.CopyString(req, 0, reqBytes, 0, reqLen); }
-                TlsStream? ts = channel.tls;
-                if (ts != null) {
-                    long syncRes = ts.TrySendBytesSyncRaw(reqBytes, 0, reqLen);
-                    if (syncRes >= 0L) {
-                        sent = (int)syncRes;
-                    } else if (syncRes == -1L) {
-                        sent = -1;
-                    } else {
-                        int alreadyEnc = (int)((-syncRes) - 2L);
-                        int remSent = await ts.SendBytesAsync(
-                            reqBytes, alreadyEnc, reqLen - alreadyEnc);
-                        sent = remSent >= 0 ? reqLen : -1;
-                    }
-                } else {
-                    int syncSent = channel.conn.TrySendBytesSync(reqBytes, 0, reqLen);
-                    if (syncSent == reqLen) {
-                        sent = reqLen;
-                    } else if (syncSent >= 0) {
-                        int remSent = await channel.conn.SendBytesAsync(
-                            reqBytes, syncSent, reqLen - syncSent);
-                        sent = remSent >= 0 ? syncSent + remSent : syncSent;
-                    } else {
-                        sent = -1;
-                    }
+                int tlsAlreadyEnc = 0;
+                if (!HttpClient.TrySendSbSync(channel, reqSb, out sent, out tlsAlreadyEnc)) {
+                    sent = await HttpClient.FinishSendSbAsync(channel, reqSb, sent, tlsAlreadyEnc);
                 }
                 HttpResponse? resp = null;
                 HttpFramer? fr = channel.framer;
@@ -102,40 +80,10 @@ public partial class HttpClient {
         }
     }
 
-    private static bool EqualsAsciiIgnoreCaseRange(string s, int start, int stop, string lowerLit) {
-        if (stop - start != lowerLit.Length) { return false; }
-        for (int i = 0; i < lowerLit.Length; i = i + 1) {
-            int c = s[start + i] & 255;
-            if (c >= 65 && c <= 90) { c = c + 32; }
-            if (c != (lowerLit[i] & 255)) { return false; }
-        }
-        return true;
-    }
-
     private static bool CanReuseResponse(HttpResponse resp, string method) {
-        if (resp.statusCode == 101) { return false; }
+        if (resp.statusCode == 101 || resp.sawConnectionClose) { return false; }
         if (!HttpClient.ResponseHasNoBody(resp, method)
             && !resp.framingChunked && !resp.framingHasLength) { return false; }
-        // Check every Connection field; any close token ends persistence.
-        int hc = resp.headers.Count;
-        for (int i = 0; i < hc; i = i + 1) {
-            string field = resp.headers[i];
-            int flen = field.Length;
-            if (flen <= 10 || ((field[0] & 255) | 32) != 99 || (field[10] & 255) != 58) { continue; }
-            if (!HttpClient.EqualsAsciiIgnoreCaseRange(field, 0, 10, "connection")) { continue; }
-            int from = 11;
-            while (from < flen) {
-                int comma = field.IndexOf(",", from);
-                int stop = comma < 0 ? flen : comma;
-                int l = from;
-                int r = stop;
-                while (l < r && (field[l] & 255) <= 32) { l = l + 1; }
-                while (r > l && (field[r - 1] & 255) <= 32) { r = r - 1; }
-                if (HttpClient.EqualsAsciiIgnoreCaseRange(field, l, r, "close")) { return false; }
-                if (comma < 0) { break; }
-                from = comma + 1;
-            }
-        }
         return true;
     }
 }

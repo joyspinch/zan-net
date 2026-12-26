@@ -15,6 +15,7 @@ public class PooledHttpConnection {
     // Guard repeated returns until this channel is rented again.
     internal bool returnedToPool;
     private byte[]? reqScratch;
+    private StringBuilder? reqSb;
 
     public PooledHttpConnection(TcpClient conn, TlsStream? tls, TlsContext? ctx, HttpFramer? framer) {
         this.conn = conn;
@@ -26,6 +27,7 @@ public class PooledHttpConnection {
         this.lastUsedAtUs = this.createdAtUs;
         this.totalRequests = 0;
         this.reqScratch = null;
+        this.reqSb = null;
     }
 
     public byte[] EnsureReqScratch(int needed) {
@@ -35,6 +37,18 @@ public class PooledHttpConnection {
         byte[] fresh = new byte[cap];
         this.reqScratch = fresh;
         return fresh;
+    }
+
+    // 复用本连接的请求序列化缓冲；单次超大请求（>128 KiB）后下次借用自动缩容。
+    public StringBuilder RentReqSb() {
+        StringBuilder? sb = this.reqSb;
+        if (sb == null || sb.Length > 131072) {
+            sb = new StringBuilder(512);
+            this.reqSb = sb;
+        } else {
+            sb.Clear();
+        }
+        return sb;
     }
 
     public bool IsExpired(long idleTimeoutUs, long maxLifetimeUs) {
@@ -114,5 +128,6 @@ public class PooledHttpConnection {
             this.ctx = null;
         }
         this.reqScratch = null;
+        this.reqSb = null;
     }
 }
