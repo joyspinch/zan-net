@@ -14,8 +14,9 @@ internal class FwdReader : IDisposable {
     // chunkBytes 为单批读取与转发的块大小（字节）。
     public FwdReader(FwdChannel ch, int chunkBytes) {
         this.ch = ch;
-        this.buf = ByteBuffer.Alloc(chunkBytes);
-        this.recv = new byte[chunkBytes];
+        int initBuf = chunkBytes < 8192 ? chunkBytes : 8192;
+        this.buf = ByteBuffer.Alloc(initBuf);
+        this.recv = HttpBufferPool.RentBytes(chunkBytes);
         this.eof = false;
         this.chunkBytes = chunkBytes;
     }
@@ -24,6 +25,11 @@ internal class FwdReader : IDisposable {
         if (this.buf != null) {
             this.buf.Free();
             this.buf = null;
+        }
+        byte[]? r = this.recv;
+        if (r != null) {
+            HttpBufferPool.ReturnBytes(r);
+            this.recv = null;
         }
     }
 
@@ -102,6 +108,14 @@ internal class FwdReader : IDisposable {
     // 对端已关闭且缓冲取尽——链路已读到 EOF，不可再复用。
     public bool AtEof() {
         return this.eof && this.buf.Length() == 0;
+    }
+
+    // 同步尝试消费缓冲头部的 CRLF：1=成功消费；0=缓冲不足 2 字节需异步读取；-1=字节非法。
+    public int TryConsumeCrlf() {
+        if (this.buf.Length() < 2) { return 0; }
+        if (this.buf.ByteAt(0) != 13 || this.buf.ByteAt(1) != 10) { return -1; }
+        this.buf.Discard(2);
+        return 1;
     }
 
     // 从缓冲取一个字节，必要时从套接字补充。

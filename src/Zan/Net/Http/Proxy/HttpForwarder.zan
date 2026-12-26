@@ -22,6 +22,7 @@ public partial class HttpForwarder : IDisposable {
     private string upHost;
     private int upPort;
     private bool upTls;
+    private string cachedUpHostLine;
     private bool verifyTls;
     private bool allowConnect;
     private int timeoutMs;
@@ -49,6 +50,7 @@ public partial class HttpForwarder : IDisposable {
         this.upTls = false;
         this.upHost = "";
         this.upPort = 80;
+        this.cachedUpHostLine = "";
         this.verifyTls = true;
         this.allowConnect = true;
         this.timeoutMs = 300000;
@@ -63,6 +65,13 @@ public partial class HttpForwarder : IDisposable {
         this.idleUpMs = 55000;
         this.pool = new FwdPool(this.maxIdleUp, this.idleUpMs);
         this.ParseUpstream(upstream);
+        if (this.upHost.Length > 0) {
+            string hv = this.upHost.IndexOf(":") >= 0 ? ("[" + this.upHost + "]") : this.upHost;
+            if ((this.upTls && this.upPort != 443) || (!this.upTls && this.upPort != 80)) {
+                hv = hv + ":" + Convert.ToString(this.upPort);
+            }
+            this.cachedUpHostLine = "Host: " + hv + "\r\n";
+        }
     }
 
     // 解析 upstream 字符串为上游 host、port 与 TLS 标志。
@@ -624,38 +633,44 @@ public partial class HttpForwarder : IDisposable {
     // 能正确解析后续 chunk 正文。
     private string RewriteRequestHead(string head, string peer) {
         List<string> lines = HttpForwarder.HeadLines(head);
-        StringBuilder sb = new StringBuilder();
-        HttpForwarder.WriteFilteredHead(sb, lines, true);
-        string hostValue = this.upHost;
-        // IPv6 字面量在 Host 头里必须带方括号（RFC 3986）；upHost
-        // 存的是去括号形式，改写时还原。
-        if (hostValue.IndexOf(":") >= 0) { hostValue = "[" + hostValue + "]"; }
-        if ((this.upTls && this.upPort != 443)
-            || (!this.upTls && this.upPort != 80)) {
-            hostValue = hostValue + ":" + Convert.ToString(this.upPort);
+        StringBuilder sb = HttpBufferPool.Rent();
+        try {
+            HttpForwarder.WriteFilteredHead(sb, lines, true);
+            bool chunked = HttpForwarder.HeadIsChunked(head);
+            bool upgrade = HttpForwarder.HasHeaderToken(head, "connection", "upgrade")
+                && HttpForwarder.HeaderValue(head, "upgrade").Length > 0;
+            if (this.cachedUpHostLine.Length > 0) {
+                sb.Append(this.cachedUpHostLine);
+            } else {
+                string hostValue = this.upHost;
+                if (hostValue.IndexOf(":") >= 0) { hostValue = "[" + hostValue + "]"; }
+                if ((this.upTls && this.upPort != 443)
+                    || (!this.upTls && this.upPort != 80)) {
+                    hostValue = hostValue + ":" + Convert.ToString(this.upPort);
+                }
+                sb.Append("Host: ");
+                sb.Append(hostValue);
+                sb.Append("\r\n");
+            }
+            if (chunked) { sb.Append("Transfer-Encoding: chunked\r\n"); }
+            if (peer.Length > 0) {
+                sb.Append("X-Forwarded-For: ");
+                sb.Append(peer);
+                sb.Append("\r\n");
+            }
+            if (upgrade) {
+                sb.Append("Upgrade: ");
+                sb.Append(HttpForwarder.HeaderValue(head, "upgrade"));
+                sb.Append("\r\nConnection: Upgrade\r\n\r\n");
+            } else if (this.pool != null) {
+                sb.Append("Connection: keep-alive\r\n\r\n");
+            } else {
+                sb.Append("Connection: close\r\n\r\n");
+            }
+            return sb.ToString();
+        } finally {
+            HttpBufferPool.Return(sb);
         }
-        bool chunked = HttpForwarder.HeadIsChunked(head);
-        bool upgrade = HttpForwarder.HasHeaderToken(head, "connection", "upgrade")
-            && HttpForwarder.HeaderValue(head, "upgrade").Length > 0;
-        sb.Append("Host: ");
-        sb.Append(hostValue);
-        sb.Append("\r\n");
-        if (chunked) { sb.Append("Transfer-Encoding: chunked\r\n"); }
-        if (peer.Length > 0) {
-            sb.Append("X-Forwarded-For: ");
-            sb.Append(peer);
-            sb.Append("\r\n");
-        }
-        if (upgrade) {
-            sb.Append("Upgrade: ");
-            sb.Append(HttpForwarder.HeaderValue(head, "upgrade"));
-            sb.Append("\r\nConnection: Upgrade\r\n\r\n");
-        } else if (this.pool != null) {
-            sb.Append("Connection: keep-alive\r\n\r\n");
-        } else {
-            sb.Append("Connection: close\r\n\r\n");
-        }
-        return sb.ToString();
     }
 
     // 请求头声明了正文（Content-Length &gt; 0 或 chunked）。
@@ -697,22 +712,26 @@ public partial class HttpForwarder : IDisposable {
     // Transfer-Encoding 保留（分块帧原样透传给下游）。
     private static string RewriteResponseHead(string head, bool switched) {
         List<string> lines = HttpForwarder.HeadLines(head);
-        StringBuilder sb = new StringBuilder();
-        HttpForwarder.WriteFilteredHead(sb, lines, false);
-        if (HttpForwarder.HeadIsChunked(head)) {
-            sb.Append("Transfer-Encoding: chunked\r\n");
+        StringBuilder sb = HttpBufferPool.Rent();
+        try {
+            HttpForwarder.WriteFilteredHead(sb, lines, false);
+            if (HttpForwarder.HeadIsChunked(head)) {
+                sb.Append("Transfer-Encoding: chunked\r\n");
+            }
+            if (switched) {
+                sb.Append("Upgrade: ");
+                sb.Append(HttpForwarder.HeaderValue(head, "upgrade"));
+                sb.Append("\r\nConnection: Upgrade\r\n\r\n");
+            } else if (HttpForwarder.StatusOf(head) >= 100
+                && HttpForwarder.StatusOf(head) < 200) {
+                sb.Append("\r\n");
+            } else {
+                sb.Append("Connection: close\r\n\r\n");
+            }
+            return sb.ToString();
+        } finally {
+            HttpBufferPool.Return(sb);
         }
-        if (switched) {
-            sb.Append("Upgrade: ");
-            sb.Append(HttpForwarder.HeaderValue(head, "upgrade"));
-            sb.Append("\r\nConnection: Upgrade\r\n\r\n");
-        } else if (HttpForwarder.StatusOf(head) >= 100
-            && HttpForwarder.StatusOf(head) < 200) {
-            sb.Append("\r\n");
-        } else {
-            sb.Append("Connection: close\r\n\r\n");
-        }
-        return sb.ToString();
     }
 
     // 按 `head` 声明的帧格式把正文从 `src` 搬到 `dst`，每收到
@@ -738,78 +757,183 @@ public partial class HttpForwarder : IDisposable {
         return await HttpForwarder.PumpToEof(src, dst, chunkBytes);
     }
 
-    // 精确搬运 `n` 字节。
+    // 非 async 同步发送封装，避免 StringView 进入 async 状态机帧。
+    private static bool TrySendBufPrefixSync(FwdChannel dst, ByteBuffer buf, int take, out int sent) {
+        return dst.TrySendViewSync(buf.AsView(0, take), out sent);
+    }
+
+    private static bool TrySendBytesSliceSync(FwdChannel dst, byte[] data, int offset, int len, out int sent) {
+        return dst.TrySendViewSync(StringView.FromBytes(data, offset, len), out sent);
+    }
+
+    private static bool TrySendStrSync(FwdChannel dst, string s, out int sent) {
+        return dst.TrySendViewSync(StringView.FromString(s), out sent);
+    }
+
+    // 精确搬运 `n` 字节：先零拷贝直发 src.buf 已缓字节，再复用 src.recv 直读直发（零额外 64 KiB 分配）。
     private static async long PumpExact(FwdReader src, FwdChannel dst, long n,
             int chunkBytes) {
         long left = n;
-        byte[] data = new byte[chunkBytes];
+        int buffered = src.buf.Length();
+        if (buffered > 0) {
+            int take = left < (long)buffered ? (int)left : buffered;
+            int sent = 0;
+            if (!HttpForwarder.TrySendBufPrefixSync(dst, src.buf, take, out sent)) {
+                sent = await dst.FinishSendViewAsync(src.buf.AsView(0, take), sent);
+            }
+            if (sent < take) {
+                if (sent > 0) { src.buf.Discard(sent); }
+                return sent > 0 ? (long)sent : 0;
+            }
+            src.buf.Discard(take);
+            left = left - (long)take;
+        }
+        if (left <= 0) { return n; }
+        byte[]? rbuf = src.recv;
+        int cap = rbuf != null ? rbuf.Length : chunkBytes;
+        if (cap > chunkBytes) { cap = chunkBytes; }
         while (left > 0) {
-            int want = chunkBytes;
-            if (left < (long)want) { want = (int)left; }
-            int got = await src.ReadSomeBytesAsync(data, want);
-            if (got <= 0) { return n - left; }
-            int w = await dst.SendAllBytesAsync(data, 0, got);
-            if (w < got) { return n - left; }
+            if (src.eof || rbuf == null) { return n - left; }
+            int want = left < (long)cap ? (int)left : cap;
+            int got = src.ch.TryRecvBytesSync(rbuf, want);
+            if (got < 0) {
+                got = await src.ch.RecvBytesAsync(rbuf, want);
+            }
+            if (got <= 0) {
+                src.eof = true;
+                return n - left;
+            }
+            int sent = 0;
+            if (!HttpForwarder.TrySendBytesSliceSync(dst, rbuf, 0, got, out sent)) {
+                sent = await dst.FinishSendViewAsync(StringView.FromBytes(rbuf, 0, got), sent);
+            }
+            if (sent < got) { return n - left + (sent > 0 ? (long)sent : 0); }
             left = left - (long)got;
         }
         return n;
     }
 
-    // 一直搬运到源端关闭（无 Content-Length 的流式响应）。
+    // 一直搬运到源端关闭（无 Content-Length 的流式响应），零额外 64 KiB 分配。
     private static async long PumpToEof(FwdReader src, FwdChannel dst, int chunkBytes) {
         long total = 0;
-        byte[] data = new byte[chunkBytes];
+        int buffered = src.buf.Length();
+        if (buffered > 0) {
+            int sent = 0;
+            if (!HttpForwarder.TrySendBufPrefixSync(dst, src.buf, buffered, out sent)) {
+                sent = await dst.FinishSendViewAsync(src.buf.AsView(0, buffered), sent);
+            }
+            if (sent < buffered) {
+                if (sent > 0) { src.buf.Discard(sent); total = total + (long)sent; }
+                return total;
+            }
+            src.buf.Discard(buffered);
+            total = total + (long)buffered;
+        }
+        byte[]? rbuf = src.recv;
+        int cap = rbuf != null ? rbuf.Length : chunkBytes;
+        if (cap > chunkBytes) { cap = chunkBytes; }
         while (true) {
-            int got = await src.ReadSomeBytesAsync(data, chunkBytes);
-            if (got <= 0) { return total; }
-            int w = await dst.SendAllBytesAsync(data, 0, got);
-            if (w < got) { return total; }
+            if (src.eof || rbuf == null) { return total; }
+            int got = src.ch.TryRecvBytesSync(rbuf, cap);
+            if (got < 0) {
+                got = await src.ch.RecvBytesAsync(rbuf, cap);
+            }
+            if (got <= 0) {
+                src.eof = true;
+                return total;
+            }
+            int sent = 0;
+            if (!HttpForwarder.TrySendBytesSliceSync(dst, rbuf, 0, got, out sent)) {
+                sent = await dst.FinishSendViewAsync(StringView.FromBytes(rbuf, 0, got), sent);
+            }
+            if (sent < got) { return total + (sent > 0 ? (long)sent : 0); }
             total = total + (long)got;
         }
         return total;
     }
 
-    // 逐块搬运分块编码：长度行原样透传，随后转发该块
-    // 的数据与 CRLF；0 长度块后转发尾部直到空行结束。逐块转发
-    // 正是流式聊天在下游能立刻显示的原因。
-    // 返回搬运的数据字节数；未读到终结块就中断（对端先关、分块头
-    // 非法、下游写失败）时返回 -1：这条链路停在了帧中间，不能再
-    // 留给下一个请求用。
+    // 逐块搬运分块编码：已缓中小块合并 sizeLine + payload + CRLF 单次同步直发，
+    // 其余块零拷贝直发并优先同步消费尾 CRLF。
     private static async long PumpChunked(FwdReader src, FwdChannel dst, string head,
             int chunkBytes) {
         long total = 0;
-        while (true) {
-            string sizeLine = await src.ReadLineAsync(chunkBytes);
-            if (sizeLine.Length == 0) { return -1; }
-            long size = HttpForwarder.ParseChunkSize(sizeLine);
-            if (size < 0) { return -1; }
-            int w = await dst.SendAllAsync(sizeLine);
-            if (w < sizeLine.Length) { return -1; }
-            if (size == 0) {
-                // trailer 不计入正文长度，单行及总量都必须单独限额。
-                int trailerBytes = 0;
-                while (true) {
-                    string trailer = await src.ReadLineAsync(8192);
-                    if (trailer.Length == 0 || trailerBytes + trailer.Length > 8192) {
-                        return -1;
+        byte[]? frameBuf = null;
+        try {
+            while (true) {
+                string sizeLine = await src.ReadLineAsync(chunkBytes);
+                if (sizeLine.Length == 0) { return -1; }
+                long size = HttpForwarder.ParseChunkSize(sizeLine);
+                if (size < 0) { return -1; }
+                if (size == 0) {
+                    int sw = 0;
+                    if (!HttpForwarder.TrySendStrSync(dst, sizeLine, out sw)) {
+                        sw = await dst.FinishSendViewAsync(StringView.FromString(sizeLine), sw);
                     }
-                    if (trailer != "\r\n" && !HttpForwarder.IsTrailerLineValid(trailer, head)) {
-                        return -1;
+                    if (sw < sizeLine.Length) { return -1; }
+                    // trailer 不计入正文长度，单行及总量都必须单独限额。
+                    int trailerBytes = 0;
+                    while (true) {
+                        string trailer = await src.ReadLineAsync(8192);
+                        if (trailer.Length == 0 || trailerBytes + trailer.Length > 8192) {
+                            return -1;
+                        }
+                        if (trailer != "\r\n" && !HttpForwarder.IsTrailerLineValid(trailer, head)) {
+                            return -1;
+                        }
+                        trailerBytes = trailerBytes + trailer.Length;
+                        int tw = 0;
+                        if (!HttpForwarder.TrySendStrSync(dst, trailer, out tw)) {
+                            tw = await dst.FinishSendViewAsync(StringView.FromString(trailer), tw);
+                        }
+                        if (tw < trailer.Length) { return -1; }
+                        if (trailer == "\r\n") { return total; }
                     }
-                    trailerBytes = trailerBytes + trailer.Length;
-                    int tw = await dst.SendAllAsync(trailer);
-                    if (tw < trailer.Length) { return -1; }
-                    if (trailer == "\r\n") { return total; }
                 }
+                // 已在缓冲中的中小分块：合并长度行 + 数据 + CRLF 为单次同步 send，零额外分配。
+                if (size <= 32768L && src.buf.Length() >= (int)size + 2
+                    && src.buf.ByteAt((int)size) == 13 && src.buf.ByteAt((int)size + 1) == 10) {
+                    int sz = (int)size;
+                    int slen = sizeLine.Length;
+                    int frameLen = slen + sz + 2;
+                    if (frameBuf == null || frameBuf.Length < frameLen) {
+                        if (frameBuf != null) { HttpBufferPool.ReturnBytes(frameBuf); }
+                        frameBuf = HttpBufferPool.RentBytes(frameLen < 16384 ? 16384 : frameLen);
+                    }
+                    Buffer.CopyString(sizeLine, 0, frameBuf, 0, slen);
+                    Buffer.CopyView(src.buf.AsView(0, sz + 2), frameBuf, slen);
+                    src.buf.Discard(sz + 2);
+                    int fw = 0;
+                    if (!HttpForwarder.TrySendBytesSliceSync(dst, frameBuf, 0, frameLen, out fw)) {
+                        fw = await dst.FinishSendViewAsync(StringView.FromBytes(frameBuf, 0, frameLen), fw);
+                    }
+                    if (fw < frameLen) { return -1; }
+                    total = total + size;
+                    continue;
+                }
+                int w = 0;
+                if (!HttpForwarder.TrySendStrSync(dst, sizeLine, out w)) {
+                    w = await dst.FinishSendViewAsync(StringView.FromString(sizeLine), w);
+                }
+                if (w < sizeLine.Length) { return -1; }
+                long moved = await HttpForwarder.PumpExact(src, dst, size, chunkBytes);
+                if (moved < size) { return -1; }
+                int crlfState = src.TryConsumeCrlf();
+                if (crlfState < 0) { return -1; }
+                if (crlfState == 0) {
+                    int cr = await src.ReadByteAsync();
+                    if (cr != 13) { return -1; }
+                    int lf = await src.ReadByteAsync();
+                    if (lf != 10) { return -1; }
+                }
+                int ew = 0;
+                if (!HttpForwarder.TrySendStrSync(dst, "\r\n", out ew)) {
+                    ew = await dst.FinishSendViewAsync(StringView.FromString("\r\n"), ew);
+                }
+                if (ew < 2) { return -1; }
+                total = total + moved;
             }
-            long moved = await HttpForwarder.PumpExact(src, dst, size, chunkBytes);
-            if (moved < size) { return -1; }
-            int cr = await src.ReadByteAsync();
-            if (cr != 13) { return -1; }
-            int lf = await src.ReadByteAsync();
-            if (lf != 10) { return -1; }
-            if (await dst.SendAllAsync("\r\n") < 2) { return -1; }
-            total = total + moved;
+        } finally {
+            if (frameBuf != null) { HttpBufferPool.ReturnBytes(frameBuf); }
         }
         return total;
     }

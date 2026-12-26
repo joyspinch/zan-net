@@ -9,6 +9,7 @@ public class FwdChannel : IDisposable {
     public TlsStream tls;
     public TlsContext ctx;
     public bool closed;
+    private bool nonBlocking;
     // 明文接收的空闲截止（毫秒；0 = 不设限）。转发器实例级配置，
     // 通道创建时注入，避免读进程级全局导致的实例间串扰。
     public int idleMs;
@@ -19,7 +20,14 @@ public class FwdChannel : IDisposable {
         this.tls = tls;
         this.ctx = ctx;
         this.closed = false;
+        this.nonBlocking = false;
         this.idleMs = idleMs;
+    }
+
+    private void EnsureNonBlocking() {
+        if (this.nonBlocking || this.sock < 0) { return; }
+        Socket.SetNonBlocking(this.sock);
+        this.nonBlocking = true;
     }
 
     // 明文 TCP 链路。
@@ -30,6 +38,84 @@ public class FwdChannel : IDisposable {
     // TLS 链路；`ctx` 由本链路持有，关闭时释放。
     public static FwdChannel OfTls(nint sock, TlsStream tls, TlsContext ctx, int idleMs) {
         return new FwdChannel(sock, tls, ctx, idleMs);
+    }
+
+    // 同步非阻塞发送 StringView（零拷贝、零 HttpDeadline 武装、零协程帧）：
+    // 返回 true 表示同步阶段已终结（sent == view.length 成功，sent < 0 失败）；
+    // 返回 false 表示遇到 EAGAIN，sent 为已写出（明文）或已加密入 outNet（TLS）的字节数，
+    // 调用方需转入 FinishSendViewAsync(view, sent) 完成剩余写出。
+    public bool TrySendViewSync(StringView view, out int sent) {
+        if (this.closed || view.ptr == (nint)0 || view.length <= 0) {
+            sent = 0;
+            return true;
+        }
+        int len = view.length;
+        TlsStream? ts = this.tls;
+        if (ts != null) {
+            long res = ts.TrySendViewSyncRaw(view);
+            if (res >= 0L) {
+                sent = (int)res;
+                return true;
+            }
+            if (res == -1L) {
+                sent = -1;
+                return true;
+            }
+            sent = (int)((-res) - 2L);
+            return false;
+        }
+        if (this.sock < 0) { sent = -1; return true; }
+        this.EnsureNonBlocking();
+        int total = 0;
+        while (total < len) {
+            int n = (int)Socket.ReactorSendPtr(this.sock, view.ptr + (nint)total, (long)(len - total), 0);
+            if (n > 0) {
+                total = total + n;
+            } else if (n == -1) {
+                sent = total;
+                return false;
+            } else {
+                sent = -1;
+                return true;
+            }
+        }
+        sent = total;
+        return true;
+    }
+
+    // 异步续发 TrySendViewSync 未发完的尾部字节（仅在 EAGAIN 时武装 HttpDeadline）。
+    public async int FinishSendViewAsync(StringView view, int alreadySent) {
+        if (this.closed || view.ptr == (nint)0 || view.length <= 0) { return 0; }
+        int len = view.length;
+        if (alreadySent < 0) { return 0; }
+        if (alreadySent >= len) { return len; }
+        HttpDeadlineToken? watch = HttpDeadline.Arm(this.sock, this.idleMs);
+        try {
+            TlsStream? ts = this.tls;
+            if (ts != null) {
+                int rem = await ts.SendViewAsync(view.Slice(alreadySent, len - alreadySent));
+                if (HttpDeadline.Expired(watch) || rem < 0) { return 0; }
+                return len;
+            }
+            this.EnsureNonBlocking();
+            int total = alreadySent;
+            while (total < len) {
+                int n = (int)Socket.ReactorSendPtr(this.sock, view.ptr + (nint)total, (long)(len - total), 0);
+                if (n > 0) {
+                    total = total + n;
+                    if (total < len) { HttpDeadline.Touch(watch, this.idleMs); }
+                } else if (n == -1) {
+                    await Socket.WriteReady(this.sock);
+                    if (HttpDeadline.Expired(watch)) { return 0; }
+                } else {
+                    return total;
+                }
+            }
+            if (HttpDeadline.Expired(watch)) { return 0; }
+            return total;
+        } finally {
+            HttpDeadline.Disarm(watch);
+        }
     }
 
     // 本次到达的字节，最多 `max`；对端关闭或出错时为空串。
@@ -47,33 +133,47 @@ public class FwdChannel : IDisposable {
     }
 
     // 写出整段 `data`；成功返回写出的字节数，
-    // 对端提前关闭时返回已写出的部分长度。消除 Substring 分配并确保二进制安全。
+    // 对端提前关闭时返回已写出的部分长度。优先同步非阻塞直发，EAGAIN 时才武装超时并挂起。
     public async int SendAllAsync(string data) {
         if (data == null || this.closed) { return 0; }
         int total = data.Length;
         if (total == 0) { return 0; }
-        HttpDeadlineToken watch = HttpDeadline.Arm(this.sock, this.idleMs);
-        try {
-            int n;
-            if (this.tls != null) {
-                n = await this.tls.SendAsync(data, total);
-            } else {
-                n = await Socket.SendAsync(this.sock, data, total);
-            }
-            if (HttpDeadline.Expired(watch) || n <= 0) { return 0; }
-            return n;
-        } finally {
-            HttpDeadline.Disarm(watch);
+        StringView view = StringView.FromString(data);
+        int sent = 0;
+        if (this.TrySendViewSync(view, out sent)) {
+            return sent > 0 ? sent : 0;
         }
+        return await this.FinishSendViewAsync(view, sent);
+    }
+
+    // 同步非阻塞尝试接收原始字节到 data：>0 已读字节数；0 对端关闭/出错；-1 遇 EAGAIN 需异步等待。
+    public int TryRecvBytesSync(byte[] data, int max) {
+        if (this.closed || data == null || max <= 0) { return 0; }
+        int want = max;
+        if (want > data.Length) { want = data.Length; }
+        TlsStream? ts = this.tls;
+        if (ts != null) {
+            int n = ts.TryRecvBytesSync(data, 0, want);
+            if (n == -2) { return 0; }
+            return n;
+        }
+        if (this.sock < 0) { return 0; }
+        this.EnsureNonBlocking();
+        int r = (int)Socket.ReactorRecvPtr(this.sock, (nint)data, (long)want, 0);
+        if (r > 0) { return r; }
+        if (r == -1) { return -1; }
+        return 0;
     }
 
     // 接收原始字节到 data，返回真实字节数；0 表示关闭或失败。
-    // 不经 string.Length/strlen，正文中的 NUL 不会被当成 EOF。
+    // 优先尝试一次非阻塞直读，仅在 EAGAIN 时武装 HttpDeadline 并挂起。
     public async int RecvBytesAsync(byte[] data, int max) {
         if (this.closed || data == null || max <= 0) { return 0; }
         int want = max;
         if (want > data.Length) { want = data.Length; }
-        HttpDeadlineToken watch = HttpDeadline.Arm(this.sock, this.idleMs);
+        int sync = this.TryRecvBytesSync(data, want);
+        if (sync >= 0) { return sync; }
+        HttpDeadlineToken? watch = HttpDeadline.Arm(this.sock, this.idleMs);
         try {
             int n;
             if (this.tls != null) {
@@ -88,28 +188,16 @@ public class FwdChannel : IDisposable {
         }
     }
 
-    // 发送字节数组切片，部分写入时继续发送；返回实际发送数。
+    // 发送字节数组切片，优先同步非阻塞直发，部分写入或 EAGAIN 时继续异步发送。
     public async int SendAllBytesAsync(byte[] data, int offset, int len) {
         if (this.closed || data == null || offset < 0 || len <= 0
             || offset > data.Length || len > data.Length - offset) { return 0; }
+        StringView view = StringView.FromBytes(data, offset, len);
         int sent = 0;
-        HttpDeadlineToken watch = HttpDeadline.Arm(this.sock, this.idleMs);
-        try {
-            while (sent < len) {
-                int n;
-                if (this.tls != null) {
-                    n = await this.tls.SendBytesAsync(data, offset + sent, len - sent);
-                } else {
-                    n = await Socket.SendBytesAsync(this.sock, data, offset + sent, len - sent);
-                }
-                if (HttpDeadline.Expired(watch) || n <= 0) { return sent; }
-                sent = sent + n;
-                HttpDeadline.Touch(watch, this.idleMs);
-            }
-            return sent;
-        } finally {
-            HttpDeadline.Disarm(watch);
+        if (this.TrySendViewSync(view, out sent)) {
+            return sent > 0 ? sent : 0;
         }
+        return await this.FinishSendViewAsync(view, sent);
     }
 
     // 关闭链路（幂等）。TLS 链路同时释放流与上下文。

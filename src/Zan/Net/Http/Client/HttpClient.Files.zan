@@ -312,9 +312,10 @@ public partial class HttpClient {
             return 0 - 1;
         }
 
-        string req = this.BuildDownloadRequest(path, (long)have);
+        string req = "";
         PooledHttpConnection? channel = null;
         try {
+            req = this.BuildDownloadRequest(path, (long)have);
             channel = await this.OpenChannel(false);
         } catch (HttpRequestException e) {
             this.SetDownloadError(e.Message);
@@ -596,9 +597,10 @@ public partial class HttpClient {
             return 0 - 1;
         }
 
-        string req = this.BuildDownloadRequest(path, have);
+        string req = "";
         PooledHttpConnection? channel = null;
         try {
+            req = this.BuildDownloadRequest(path, have);
             channel = await this.OpenChannel(false);
         } catch (HttpRequestException e) {
             this.SetDownloadError(e.Message);
