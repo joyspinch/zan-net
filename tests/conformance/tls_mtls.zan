@@ -146,10 +146,18 @@ class Program {
     }
 
     static async void TestRawMtlsMatrix() {
-        TlsContext serverTls = TlsContext.CreateServer(
+        TlsContext? serverTls = TlsContext.CreateServer(
             "_scratch/mtls_srv_cert.pem", "_scratch/mtls_srv_key.pem");
-        Check(serverTls != null && serverTls.RequireClientCertificate("_scratch/mtls_cli_ca.pem"),
-            "server RequireClientCertificate accepts clientAuth CA");
+        if (serverTls == null) {
+            Check(false, "create server TLS context");
+            return;
+        }
+        bool ready = serverTls.RequireClientCertificate("_scratch/mtls_cli_ca.pem");
+        Check(ready, "server RequireClientCertificate accepts clientAuth CA");
+        if (!ready) {
+            serverTls.Free();
+            return;
+        }
         Task.Spawn(RawMtlsServer(serverTls, 9));
         await Task.Delay(80);
 

@@ -355,8 +355,9 @@ class Program {
     }
 
     static async void TlsSendClose(string caPath, string certPath, string keyPath) {
+        TlsContext? server = TlsContext.CreateServer(certPath, keyPath);
+        if (server == null) { throw new InvalidOperationException("server TLS fixture"); }
         ReaderClosePair pair = await Program.ConnectPair();
-        TlsContext server = TlsContext.CreateServer(certPath, keyPath);
         TlsContext context = TlsContext.CreateClient();
         Program.Require(context.AddTrustedCert(caPath), "TLS send trust anchor");
         long peerTask = Task.Spawn(Program.AcceptTlsSilent(pair, server));
@@ -380,8 +381,9 @@ class Program {
     }
 
     static async void TlsClose(string caPath, string certPath, string keyPath) {
+        TlsContext? server = TlsContext.CreateServer(certPath, keyPath);
+        if (server == null) { throw new InvalidOperationException("server TLS fixture"); }
         ReaderClosePair pair = await Program.ConnectPair();
-        TlsContext server = TlsContext.CreateServer(certPath, keyPath);
         TlsContext context = TlsContext.CreateClient();
         Program.Require(context.AddTrustedCert(caPath), "TLS trust anchor");
         long peerTask = Task.Spawn(Program.AcceptTls(pair, server));

@@ -60,16 +60,29 @@ class MqttQos2BusTest {
 
         // ---- Part 2: MqttSharedBus 跨进程共享内存总线广播测试 ----
         MqttBroker globalBroker = MqttBroker.Global();
-        MqttSharedBus bus = new MqttSharedBus(globalBroker, "zan_test_bus", 64);
+        Guid? id = Guid.NewV4();
+        if (id == null) { return 3; }
+        string name = "zan_test_bus_" + id.ToString();
+        MqttSharedBus bus = new MqttSharedBus(globalBroker, name, 64);
         if (!bus.IsAvailable()) {
             bus.Dispose();
             Console.WriteLine("MqttSharedBus initialization failed");
             return 3;
         }
-
-        // 验证向跨进程总线广播
-        bus.Broadcast("cluster/event", "CROSS_BUS_MSG", 13);
-        bus.Dispose();
+        // Read back through a second mapping and remove only this test's named table.
+        SharedTable observer = SharedTable.Open(name);
+        try {
+            if (!observer.IsOpen()) { return 3; }
+            bus.Broadcast("cluster/event", "CROSS_BUS_MSG", 13);
+            if (observer.GetInt("bus_meta", "seq") != 1 ||
+                observer.GetString("slot_1", "topic") != "cluster/event" ||
+                observer.GetString("slot_1", "payload") != "CROSS_BUS_MSG" ||
+                observer.GetInt("slot_1", "payloadLen") != 13 ||
+                observer.GetInt("slot_1", "seq") != 1) { return 4; }
+        } finally {
+            bus.Dispose();
+            observer.Destroy();
+        }
 
         await sub1.DisconnectAsync();
         broker.Stop();
