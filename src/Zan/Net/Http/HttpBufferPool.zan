@@ -143,6 +143,10 @@ internal class HttpBufferStripe {
     private long pad6;
     private long pad7;
 
+    ~HttpBufferStripe() {
+        if (this.mu != 0) { Mutex.Destroy(this.mu); }
+    }
+
     public HttpBufferStripe() {
         this.mu = Mutex.Create();
         this.builders = new List<StringBuilder>();

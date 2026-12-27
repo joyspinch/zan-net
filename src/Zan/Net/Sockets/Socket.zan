@@ -5,7 +5,6 @@ using System.Platform;
 
 namespace Zan.Net.Sockets;
 
-// 定时器独占捕获该状态；Finish 与迟到回调串行化执行。
 // 现代面向对象 Socket：实现 IDisposable 生命周期托管，提供原生实例 API。
 public class Socket : IDisposable {
     protected nint handle;
@@ -563,14 +562,12 @@ public class Socket : IDisposable {
     public static async nint AcceptAsync(nint sock, CancellationToken? cancellation) {
         if (sock < 0 || (cancellation != null && cancellation.IsCancellationRequested)) { return -1; }
         SocketAcceptCancellation? state = null;
-        Timer? timer = null;
+        CancellationTokenRegistration? registration = null;
         try {
             if (cancellation != null) {
-                SocketAcceptCancellation callbackState = new SocketAcceptCancellation(sock, cancellation);
+                SocketAcceptCancellation callbackState = new SocketAcceptCancellation(sock);
                 state = callbackState;
-                timer = new Timer(10, () => { callbackState.Check(); });
-                if (!timer.Start()) { return -1; }
-                callbackState.Check();
+                registration = cancellation.Register(() => { callbackState.Cancel(); });
             }
             if (cancellation != null && cancellation.IsCancellationRequested) { return -1; }
             if (Pal.Network.SupportsAsyncAcceptOv()) {
@@ -605,7 +602,8 @@ public class Socket : IDisposable {
                 return -1;
             }
         } finally {
-            if (state != null) { state.Finish(); }
+            if (registration != null) { registration.Dispose(); }
+            Timer? timer = state != null ? state.Finish() : null;
             if (timer != null) {
                 try { await timer.StopAsync(); }
                 finally { timer.Dispose(); }

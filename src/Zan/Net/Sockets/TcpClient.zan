@@ -467,6 +467,10 @@ internal class TcpRecvStripe {
     private long pad6;
     private long pad7;
 
+    ~TcpRecvStripe() {
+        if (this.mu != 0) { Mutex.Destroy(this.mu); }
+    }
+
     public TcpRecvStripe() {
         this.mu = Mutex.Create();
         this.pool = new List<string>();

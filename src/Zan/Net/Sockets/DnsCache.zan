@@ -179,6 +179,10 @@ internal class DnsCacheShard {
     private long pad6;
     private long pad7;
 
+    ~DnsCacheShard() {
+        if (this.mu != 0) { Mutex.Destroy(this.mu); }
+    }
+
     public DnsCacheShard() {
         this.mu = Mutex.Create();
         this.items = new List<DnsCacheEntry>();

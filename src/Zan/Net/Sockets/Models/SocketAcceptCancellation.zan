@@ -1,29 +1,44 @@
 using System;
+using System.Threading;
 
 namespace Zan.Net.Sockets;
 
+// 正常 accept 只注册取消回调，不为每个连接启动和排空一个定时器线程。
+// 取消可能早于 reactor 登记，因此在取消后才启用重复唤醒。
 internal class SocketAcceptCancellation {
-    public object sync;
-    public nint socket;
-    public CancellationToken cancellation;
-    public bool active;
+    private object sync = new object();
+    private nint socket;
+    private bool active = true;
+    private Timer? retry;
 
-    public SocketAcceptCancellation(nint socket, CancellationToken cancellation) {
-        this.sync = new object();
+    public SocketAcceptCancellation(nint socket) {
         this.socket = socket;
-        this.cancellation = cancellation;
-        this.active = true;
     }
 
-    public void Check() {
+    public void Cancel() {
         lock (this.sync) {
-            if (this.active && this.cancellation.IsCancellationRequested) {
-                Socket.CancelPendingIo(this.socket);
-            }
+            if (!this.active) { return; }
+            Socket.CancelPendingIo(this.socket);
+            SocketAcceptCancellation self = this;
+            Timer timer = new Timer(10, () => { self.Wake(); });
+            this.retry = timer;
+            if (!timer.Start()) { Socket.CancelPendingIo(this.socket); }
         }
     }
 
-    public void Finish() {
-        lock (this.sync) { this.active = false; }
+    private void Wake() {
+        lock (this.sync) {
+            if (this.active) { Socket.CancelPendingIo(this.socket); }
+        }
+    }
+
+    // 已被取消令牌取走的回调仍可能迟到。返回后不得再访问这个 fd。
+    public Timer? Finish() {
+        lock (this.sync) {
+            this.active = false;
+            Timer? timer = this.retry;
+            this.retry = null;
+            return timer;
+        }
     }
 }

@@ -390,6 +390,10 @@ internal class HttpDeadlineShard {
     private long pad6;
     private long pad7;
 
+    ~HttpDeadlineShard() {
+        if (this.mu != 0) { Mutex.Destroy(this.mu); }
+    }
+
     public HttpDeadlineShard() {
         this.mu = Mutex.Create();
         this.slots = new List<HttpDeadlineSlot>();
