@@ -18,9 +18,10 @@ class Program {
     static string ROOT = "MIIDITCCAgmgAwIBAgIURw7xR9m3EpLXqr84f7Ow0mApKDEwDQYJKoZIhvcNAQELBQAwGDEWMBQGA1UEAwwNVGVzdC1UTFMtUm9vdDAeFw0yNjA5MjgwMDM0MTJaFw0zNjA5MjUwMDM0MTJaMBgxFjAUBgNVBAMMDVRlc3QtVExTLVJvb3QwggEiMA0GCSqGSIb3DQEBAQUAA4IBDwAwggEKAoIBAQCkyD5h7RLNoiliI/nBV7x0DCaPZ7BPOX6b21NCBVFfmDjQrRobuk94jK0zTAu/7q1LdIdymVqN85hVECAMlDk30vgY2EC/ZBbiNL16KycosuOCO1oEU2VUUU4sgeNT2OIFA7z1ZuXESlDuQ3Ncwsvf6vrPlIozzDKmWa8qR9RTN+3EIqUn/sXKmhEl+aOiVhOf5Q9izW8sMwPPjM0mXfsTiSk9sxoZHMt7dvFficz7Sa2KcDAba/EPsfFgInmxcJoFVvh8PewKklhEAtWdvIimYYOhRL9pSnYfBE6loPEr1OM2FmGfTCfgCmnQLApaHrrMcG+iUISNbwbng9zG8A9dAgMBAAGjYzBhMB0GA1UdDgQWBBQcw+3YPEG3IMeEKu20a5SCgIiuYTAfBgNVHSMEGDAWgBQcw+3YPEG3IMeEKu20a5SCgIiuYTAPBgNVHRMBAf8EBTADAQH/MA4GA1UdDwEB/wQEAwIBBjANBgkqhkiG9w0BAQsFAAOCAQEANCyUCHF6E/iJzkJMsYgQ4bp7MToisezDWpGfqHz6GgO/4N/YvKRnDVxkDDhasS3fEYG7mm2xbhVdwjAKVu7xn+7Ejam/D7qRobZvlqBqPSa/lFLlTo4uGDeHM/rWxaZZNMa+kslWMIwlT7fXoq5JUH6v8fXKZoMHYB1iNf8QCYrqoxwSBavyNPCoRwSaKXAcQ2SBo5pCqqg59SvmcR+FWX4YhYjwcWQ+7Y1lpJUIX0e29O3cZVQZ9XvgK6l6zFTzEMUtZhucSuyqjiA7xc/YfdEbIPZLredRAACc3K+aEtqDGxnsp4+Fzw9P1iaZL9NfvaK8q2YWlEMlbUNmmZGegQ==";
     static string LEAF = "MIIDYzCCAkugAwIBAgIUZe24P8xUgPcI7YTOwFct8qBlc6MwDQYJKoZIhvcNAQELBQAwGDEWMBQGA1UEAwwNVGVzdC1UTFMtUm9vdDAeFw0yNjA5MjgwMDM0MTNaFw0zNjA5MjUwMDM0MTNaMBkxFzAVBgNVBAMMDnNlY3VyZS5leGFtcGxlMIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAzq/tpefCjCZqrzaaBQB5m9TbZkoGjINd5Gf2MGbgL5/LyTUKpeCwwZCltT6cnIkfELjk/yuJ6EzOtcsow/7dW20BEuGe/R5+zI3dlWYAcuEYAtwZHikSffjE3JU/+FWfae5xrYctP6TinANKYzF1aJYkqr33wB3FU1+Q7AZ3ZbClOHkYMGhh5UKrR0HSGqKCL681pgS4jtqcfV2jZVPHFTU2GrRV/agvIAU5Sd2HVWYOsj5fVoXYPux+e+BRwd/TBphzt3kwGDLPhphjnsm0A7aEpIGWjUG3iTx5aisl+zWSBcRgI7HkVt4MopYRVSN1CcZ3MJhPHCSiRVspIykIzQIDAQABo4GjMIGgMAwGA1UdEwEB/wQCMAAwDgYDVR0PAQH/BAQDAgeAMBMGA1UdJQQMMAoGCCsGAQUFBwMBMCsGA1UdEQQkMCKCDnNlY3VyZS5leGFtcGxlghAqLnNlY3VyZS5leGFtcGxlMB0GA1UdDgQWBBTL9cG/toN23GjOeTEruOdhUtZ17zAfBgNVHSMEGDAWgBQcw+3YPEG3IMeEKu20a5SCgIiuYTANBgkqhkiG9w0BAQsFAAOCAQEAZb+iFWljfyep7JPC/mirsZ3Zfv5ucvrfaHX2npUj/78cRJs4ehSA3GY+880iQnZhIZS0KMUvcj+vllSJuLbDVN3Wxcl0zYpt0kU0agbvHwAelpaQIaEaKiZDRcZ5E1MgdaZovHbR3I5iNbPVXA3ZUQStTuIBK4f6bdVON2t3/f12h6GQG2d8FkiJz/6ZzMWIUMEzUTmZ+2TUt9Fe3bDNC9PLCy6FV4JPOfPsMqFrItb26ywf/XSXXavgAVv9EVdq2h5gwBU6juolNGLtNokbkPPaXaYtEm4UkfzBZpH1WnBa6CGRoteiNsA9tiTqdFKY5sNmQrFIbkRK2XPhzq+IvQ==";
 
-    static X509Certificate DecodeCert(string text) {
+    static X509Certificate? DecodeCert(string text) {
         List<int> len = new List<int>(); len.Add(0);
-        byte[] der = Base64.Decode(text, len);
+        byte[]? der = Base64.Decode(text, len);
+        if (der == null) { return null; }
         return X509Certificate.ParseForTls(der, len[0]);
     }
 
@@ -28,7 +29,7 @@ class Program {
     static int FeedHandshake(TlsEngine engine, byte[] message) {
         engine.state = engine.negotiatedVersion == TlsRecord.VersionTls13
             ? TlsEngine.StateTls13Handshake : TlsEngine.StateTls12Handshake;
-        byte[] record = TlsRecord.FormatPlaintext(TlsRecord.ContentTypeHandshake,
+        byte[]? record = TlsRecord.FormatPlaintext(TlsRecord.ContentTypeHandshake,
             TlsRecord.VersionTls12, message, 0, message.Length);
         if (record == null) { return -1; }
         engine.FeedNetwork(record, 0, record.Length);
@@ -38,25 +39,31 @@ class Program {
     static void Main() {
         // 1. 验证 OCSPResponse 基础 ASN.1 DER 解码 (RFC 6960)
         byte[] goodDer = OcspResponse.BuildMockResponse(0, OcspCertStatus.Good);
-        OcspResponse goodResp = OcspResponse.Parse(goodDer, 0, goodDer.Length);
+        OcspResponse? goodResp = OcspResponse.Parse(goodDer, 0, goodDer.Length);
         Check(goodResp != null && goodResp.responseStatus == 0 && goodResp.certStatus == OcspCertStatus.Good,
               "OCSP parse Good response");
 
         byte[] revokedDer = OcspResponse.BuildMockResponse(0, OcspCertStatus.Revoked);
-        OcspResponse revResp = OcspResponse.Parse(revokedDer, 0, revokedDer.Length);
+        OcspResponse? revResp = OcspResponse.Parse(revokedDer, 0, revokedDer.Length);
         Check(revResp != null && revResp.responseStatus == 0 && revResp.certStatus == OcspCertStatus.Revoked
               && revResp.revocationTime > 0,
               "OCSP parse Revoked response with timestamp");
 
         byte[] errDer = OcspResponse.BuildMockResponse(1, -1); // malformedRequest
-        OcspResponse errResp = OcspResponse.Parse(errDer, 0, errDer.Length);
+        OcspResponse? errResp = OcspResponse.Parse(errDer, 0, errDer.Length);
         Check(errResp != null && errResp.responseStatus == 1 && errResp.certStatus == -1,
               "OCSP parse malformedRequest status code");
 
         // 2. 验证 ClientHello 中包含 status_request (0x0005) 扩展 (RFC 6066 §8)
         TlsEngine client = new TlsEngine("secure.example", true, false, null, false, null, null, false, "", "");
-        byte[] chMsg = client.BuildClientHello();
-        Check(chMsg != null && chMsg.Length > 0, "BuildClientHello returns valid bytes");
+        client.StartHandshake();
+        byte[]? chMsg = client.DrainNetwork();
+        if (chMsg == null) {
+            Console.WriteLine("missing ClientHello");
+            Environment.Exit(1);
+            return;
+        }
+        Check(chMsg.Length > 5 && chMsg[5] == TlsRecord.HandshakeClientHello, "BuildClientHello returns valid bytes");
         // 扫描 ClientHello 扩展中是否存在 0x0005
         bool foundStatusRequest = false;
         for (int i = 0; i < chMsg.Length - 4; i = i + 1) {
@@ -71,8 +78,13 @@ class Program {
         Check(foundStatusRequest, "ClientHello contains status_request extension 0x0005");
 
         // 3. 验证 TLS 1.3 服务端 OCSP Stapling 状态检验与阻断
-        X509Certificate root = DecodeCert(ROOT);
-        X509Certificate leaf = DecodeCert(LEAF);
+        X509Certificate? root = DecodeCert(ROOT);
+        X509Certificate? leaf = DecodeCert(LEAF);
+        if (root == null || leaf == null) {
+            Console.WriteLine("invalid OCSP certificate fixture");
+            Environment.Exit(1);
+            return;
+        }
         List<X509Certificate> trusted = new List<X509Certificate>();
         trusted.Add(root);
 
@@ -106,7 +118,8 @@ class Program {
         certMsg1[3] = (byte)(bodyLen1 & 255);
 
         int rcGood = FeedHandshake(tls13Good, certMsg1);
-        Check(rcGood == 0 && tls13Good.stapledOcsp != null && tls13Good.stapledOcsp.certStatus == OcspCertStatus.Good,
+        OcspResponse? stapled = tls13Good.stapledOcsp;
+        Check(rcGood == 0 && stapled != null && stapled.certStatus == OcspCertStatus.Good,
               "TLS 1.3 optional Good OCSP is diagnostic only");
 
         // 3.2 Unsigned optional Revoked is diagnostic, not authenticated status.
