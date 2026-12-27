@@ -401,14 +401,14 @@ public class MqttBroker : IDisposable {
         lock (this.sessionLock) {
             if (this.sharedBus != null) { return; }
             MqttSharedBus bus = new MqttSharedBus(this, busName, 1024);
-            bool transferred = false;
+            MqttSharedBus? cleanup = bus;
             try {
                 if (!bus.IsAvailable()) { return; }
                 bus.StartPolling();
                 this.sharedBus = bus;
-                transferred = true;
+                cleanup = null;
             } finally {
-                if (!transferred) { bus.Dispose(); }
+                if (cleanup != null) { cleanup.Dispose(); }
             }
         }
     }

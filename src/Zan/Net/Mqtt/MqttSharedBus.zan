@@ -43,7 +43,7 @@ public class MqttSharedBus : IDisposable {
     private void InitTable(string name) {
         if (this.OpenExisting(name)) { return; }
         SharedTable table = new SharedTable(name, this.ringCapacity + 16);
-        bool owned = true;
+        SharedTable? cleanup = table;
         try {
             table.KeySize(32);
             table.ColumnString("topic", 128);
@@ -53,11 +53,11 @@ public class MqttSharedBus : IDisposable {
             table.ColumnInt("srcPid");
             if (table.Create()) {
                 this.busTable = table;
-                owned = false;
+                cleanup = null;
                 return;
             }
         } finally {
-            if (owned) { table.Close(); }
+            if (cleanup != null) { cleanup.Close(); }
         }
         // 另一进程可能抢先建表。
         this.OpenExisting(name);
