@@ -1,0 +1,85 @@
+using System;
+using Zan.Json;
+using Zan.Net.Http;
+using Zan.Net.Http.Client;
+
+namespace Zan.Net.Http.Typed;
+
+// HttpClientJsonExtensions.zan - 强类型 JSON 与零 DOM JsonDoc HTTP 客户端扩展门面（内置 2xx 状态码防线）
+// 置于 Zan.Net.Http.Typed，避免纯文本 HTTP / TLS 客户端反向拉入 Zan.Json。
+public static class HttpClientJsonExtensions {
+    private static HttpResponse EnsureSuccessJson(HttpResponse resp) {
+        if (resp == null) {
+            throw new HttpRequestException("empty HTTP response");
+        }
+        if (resp.statusCode < 200 || resp.statusCode >= 300) {
+            throw new HttpRequestException("HTTP status " + Convert.ToString(resp.statusCode));
+        }
+        return resp;
+    }
+
+    public static async T GetJsonAsync<T>(this HttpClient client, string path) {
+        HttpResponse resp = HttpClientJsonExtensions.EnsureSuccessJson(await client.SendAsync("GET", path, "", false));
+        return Json.Deserialize<T>(resp.body);
+    }
+
+    public static async JsonDoc GetJsonDocAsync(this HttpClient client, string path) {
+        HttpResponse resp = HttpClientJsonExtensions.EnsureSuccessJson(await client.SendAsync("GET", path, "", false));
+        return JsonDoc.Parse(resp.body);
+    }
+
+    public static async TResponse PostJsonAsync<TRequest, TResponse>(this HttpClient client, string path, TRequest data) {
+        string payload = Json.Serialize<TRequest>(data);
+        HttpResponse resp = HttpClientJsonExtensions.EnsureSuccessJson(await client.SendAsync("POST", path, payload, true));
+        return Json.Deserialize<TResponse>(resp.body);
+    }
+
+    public static async JsonDoc PostJsonDocAsync<TRequest>(this HttpClient client, string path, TRequest data) {
+        string payload = Json.Serialize<TRequest>(data);
+        HttpResponse resp = HttpClientJsonExtensions.EnsureSuccessJson(await client.SendAsync("POST", path, payload, true));
+        return JsonDoc.Parse(resp.body);
+    }
+
+    public static async JsonDoc PostJsonDocAsync(this HttpClient client, string path, string json) {
+        HttpResponse resp = HttpClientJsonExtensions.EnsureSuccessJson(await client.SendAsync("POST", path, json != null ? json : "", true));
+        return JsonDoc.Parse(resp.body);
+    }
+
+    public static async TResponse PutJsonAsync<TRequest, TResponse>(this HttpClient client, string path, TRequest data) {
+        string payload = Json.Serialize<TRequest>(data);
+        HttpResponse resp = HttpClientJsonExtensions.EnsureSuccessJson(await client.SendAsync("PUT", path, payload, true));
+        return Json.Deserialize<TResponse>(resp.body);
+    }
+
+    public static async TResponse PatchJsonAsync<TRequest, TResponse>(this HttpClient client, string path, TRequest data) {
+        string payload = Json.Serialize<TRequest>(data);
+        HttpResponse resp = HttpClientJsonExtensions.EnsureSuccessJson(await client.SendAsync("PATCH", path, payload, true));
+        return Json.Deserialize<TResponse>(resp.body);
+    }
+
+    public static async TResponse DeleteJsonAsync<TResponse>(this HttpClient client, string path) {
+        HttpResponse resp = HttpClientJsonExtensions.EnsureSuccessJson(await client.SendAsync("DELETE", path, "", false));
+        return Json.Deserialize<TResponse>(resp.body);
+    }
+
+    public static async bool TryGetJsonAsync<T>(this HttpClient client, string path, out T value, out int statusCode) {
+        value = default(T);
+        HttpResponse decoded = await client.SendAsync("GET", path, "", false);
+        statusCode = decoded != null ? decoded.statusCode : 0;
+        if (decoded == null || statusCode < 200 || statusCode >= 300) {
+            return false;
+        }
+        return Json.TryDeserialize<T>(decoded.body, out value);
+    }
+
+    public static async bool TryPostJsonAsync<TRequest, TResponse>(this HttpClient client, string path, TRequest data, out TResponse value, out int statusCode) {
+        value = default(TResponse);
+        string payload = Json.Serialize<TRequest>(data);
+        HttpResponse decoded = await client.SendAsync("POST", path, payload, true);
+        statusCode = decoded != null ? decoded.statusCode : 0;
+        if (decoded == null || statusCode < 200 || statusCode >= 300) {
+            return false;
+        }
+        return Json.TryDeserialize<TResponse>(decoded.body, out value);
+    }
+}
