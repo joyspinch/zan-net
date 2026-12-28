@@ -88,10 +88,16 @@ public partial class Worker {
         return arr;
     }
 
+    [ThreadStatic]
+    private static int t_statShardPlusOne;
+
     private static int StatShardIndex() {
+        int cached = Worker.t_statShardPlusOne;
+        if (cached > 0) { return cached - 1; }
         long tid = Thread.CurrentId();
-        long h = (tid ^ (tid >> 4) ^ (tid >> 8)) * 2654435761L;
-        return (int)(h & 15);
+        int idx = (int)(((tid ^ (tid >> 4) ^ (tid >> 8)) * 2654435761L) & 15);
+        Worker.t_statShardPlusOne = idx + 1;
+        return idx;
     }
 
     // 静态上下文里的计数自增；实例 async 方法中直接自增会被按值捕获而丢失。
@@ -102,6 +108,13 @@ public partial class Worker {
     // 发送计数自增（同 BumpStat 的静态上下文约束）。
     public static void BumpSent() {
         long _s = statSentShards[Worker.StatShardIndex()].Increment();
+    }
+
+    // 单次获取线程分片索引并同时推进请求与发送计数。
+    public static void BumpStatAndSent() {
+        int idx = Worker.StatShardIndex();
+        long _r = statRequestsShards[idx].Increment();
+        long _s = statSentShards[idx].Increment();
     }
 
     public static long TotalRequests() {

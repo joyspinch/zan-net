@@ -659,10 +659,10 @@ public class HttpServer : IDisposable {
             return 2;
         }
 
-        // 大二进制正文（> 32 KiB）：零拷贝两段同步发送，仅 EAGAIN 时回落异步续发。
+        // 大二进制正文（> 32 KiB）：零拷贝两段同步发送，Linux 下对响应头带 MSG_MORE 合并进同一 TCP 段组，仅 EAGAIN 时回落异步续发。
         StringView hWire = sb.AsView();
         int hs;
-        if (!writer.TrySendViewSync(hWire, out hs)) {
+        if (!writer.TrySendViewSync(hWire, out hs, true)) {
             alreadySent = hs;
             totalLen = hWire.length;
             return 3;

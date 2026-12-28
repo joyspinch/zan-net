@@ -555,6 +555,7 @@ public class Http2ServerConnection : IDisposable {
             req.authorization = "";
             req.cookie = "";
             req.userAgent = "";
+            req.accept = "";
             req.contentLength = 0;
             req.body = "";
             req.bodyLength = 0;
@@ -591,6 +592,7 @@ public class Http2ServerConnection : IDisposable {
                     else { req.cookie = hval; }
                 }
                 else if (hname == "user-agent") { req.userAgent = hval; }
+                else if (hname == "accept") { if (req.accept.Length == 0) { req.accept = hval; } }
                 else if (hname == "content-length") { req.contentLength = Http2HeaderBlock.ContentLength(hval); }
                 raw.Append(hname); raw.Append(": "); raw.Append(hval); raw.Append("\r\n");
             }

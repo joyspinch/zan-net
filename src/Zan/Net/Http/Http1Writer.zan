@@ -44,7 +44,9 @@ public class Http1Writer {
         this.nonBlocking = false;
     }
 
-    public bool TrySendViewSync(StringView view, out int sent) {
+    private const int LinuxMsgMore = 32768;
+
+    public bool TrySendViewSync(StringView view, out int sent, bool more = false) {
         Http1SendViewSyncFn? s = this.syncSend;
         if (s != null) {
             long r = s(view);
@@ -71,11 +73,15 @@ public class Http1Writer {
             Socket.SetNonBlocking(this.directSock);
             this.nonBlocking = true;
         }
+        int sendFlags = 0;
+        #if LINUX
+        if (more) { sendFlags = Http1Writer.LinuxMsgMore; }
+        #endif
         int totalSent = 0;
         int len = view.length;
         while (totalSent < len) {
             int n = (int)Socket.ReactorSendPtr(this.directSock, view.ptr + (nint)totalSent,
-                (long)(len - totalSent), 0);
+                (long)(len - totalSent), sendFlags);
             if (n > 0) {
                 totalSent = totalSent + n;
             } else if (n == 0) {

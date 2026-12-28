@@ -21,6 +21,7 @@ public class HttpRequest {
     public string authorization = "";
     public string cookie = "";
     public string userAgent = "";
+    public string accept = "";
     public int contentLength;
     public bool keepAlive;
     // 正文的真实字节数。字符串以 NUL 结尾，body.Length 只数到第一个
@@ -76,6 +77,7 @@ public class HttpRequest {
         this.authorization = "";
         this.cookie = "";
         this.userAgent = "";
+        this.accept = "";
         this.contentLength = 0;
         this.keepAlive = true;
         this.bodyLength = 0;
@@ -138,7 +140,7 @@ public class HttpRequest {
         return true;
     }
 
-    private static bool ParseRequestLineSpan(HttpRequest req, StringView head, Span<byte> buf, int len, string prevPath, out int lineEnd) {
+    private static bool ParseRequestLineSpan(HttpRequest req, StringView head, Span<byte> buf, int len, string prevPath, string prevQuery, out int lineEnd) {
         lineEnd = 0;
         for (; lineEnd < len && buf[lineEnd] != 10; lineEnd = lineEnd + 1) {
         }
@@ -246,6 +248,8 @@ public class HttpRequest {
             }
             if (qlen == 0) {
                 req.queryString = "";
+            } else if (prevQuery != null && prevQuery.Length == qlen && head.Slice(qmark + 1, qlen).Equals(prevQuery)) {
+                req.queryString = prevQuery;
             } else {
                 req.queryString = head.Slice(qmark + 1, qlen).ToString();
             }
@@ -270,7 +274,7 @@ public class HttpRequest {
     }
 
     private static int ParseHeadersBlockSpan(HttpRequest req, StringView head, Span<byte> buf, int len, int pos,
-            string prevHost, string prevCt, string prevUa,
+            string prevHost, string prevCt, string prevUa, string prevAuth, string prevCookie, string prevAccept,
             out bool clSeen, out bool teSeen, out int hostCount, out bool connClose, out bool connKeep,
             out int headersStart, out int headersStop, out bool hasExtraHeaders) {
         headersStart = pos;
@@ -281,6 +285,7 @@ public class HttpRequest {
         connClose = false;
         connKeep = false;
         hasExtraHeaders = false;
+        bool acceptSeen = false;
         long clAcc = 0;
         long firstCl = 0;
         bool headersEnded = false;
@@ -357,12 +362,34 @@ public class HttpRequest {
                     req.contentType = head.Slice(vStart, vLen).ToString();
                 }
             } else if (nameLen == 13 && HttpRequest.SpanRegionIs(buf, pos, colonPos, "authorization")) {
-                if (req.authorization.Length == 0 && vStop > vStart) {
-                    req.authorization = head.Slice(vStart, vStop - vStart).ToString();
+                if (req.authorization.Length == 0 && vLen > 0) {
+                    if (prevAuth != null && prevAuth.Length == vLen &&
+                        head.Slice(vStart, vLen).Equals(prevAuth)) {
+                        req.authorization = prevAuth;
+                    } else {
+                        req.authorization = head.Slice(vStart, vLen).ToString();
+                    }
                 }
             } else if (nameLen == 6 && HttpRequest.SpanRegionIs(buf, pos, colonPos, "cookie")) {
-                if (req.cookie.Length == 0 && vStop > vStart) {
-                    req.cookie = head.Slice(vStart, vStop - vStart).ToString();
+                if (req.cookie.Length == 0 && vLen > 0) {
+                    if (prevCookie != null && prevCookie.Length == vLen &&
+                        head.Slice(vStart, vLen).Equals(prevCookie)) {
+                        req.cookie = prevCookie;
+                    } else {
+                        req.cookie = head.Slice(vStart, vLen).ToString();
+                    }
+                }
+            } else if (nameLen == 6 && HttpRequest.SpanRegionIs(buf, pos, colonPos, "accept")) {
+                if (!acceptSeen) {
+                    acceptSeen = true;
+                    if (vLen > 0) {
+                        if (prevAccept != null && prevAccept.Length == vLen &&
+                            head.Slice(vStart, vLen).Equals(prevAccept)) {
+                            req.accept = prevAccept;
+                        } else {
+                            req.accept = head.Slice(vStart, vLen).ToString();
+                        }
+                    }
                 }
             } else if (nameLen == 10 && HttpRequest.SpanRegionIs(buf, pos, colonPos, "user-agent")) {
                 if (req.userAgent.Length == 0 && vLen > 0) {
@@ -435,16 +462,21 @@ public class HttpRequest {
 
     private static void ParseViewIntoCore(StringView head, HttpRequest req, bool keepRawHeaders) {
         string prevPath = req.path;
+        string prevQuery = req.queryString;
         string prevHost = req.host;
         string prevCt = req.contentType;
         string prevUa = req.userAgent;
+        string prevAuth = req.authorization;
+        string prevCookie = req.cookie;
+        string prevAccept = req.accept;
+        string prevRawHeaders = req.rawHeaders;
         req.Reset();
         int len = head.length;
         if (len <= 0 || head.ptr == (nint)0) { return; }
         Span<byte> buf = new Span<byte>(head.ptr, len);
 
         int lineEnd = 0;
-        if (!HttpRequest.ParseRequestLineSpan(req, head, buf, len, prevPath, out lineEnd)) {
+        if (!HttpRequest.ParseRequestLineSpan(req, head, buf, len, prevPath, prevQuery, out lineEnd)) {
             req.parseStatus = 400;
             return;
         }
@@ -458,7 +490,7 @@ public class HttpRequest {
         int headersStop = 0;
         bool hasExtraHeaders = false;
         int pos = HttpRequest.ParseHeadersBlockSpan(req, head, buf, len, lineEnd + 1,
-            prevHost, prevCt, prevUa,
+            prevHost, prevCt, prevUa, prevAuth, prevCookie, prevAccept,
             out clSeen, out teSeen, out hostCount, out connClose, out connKeep,
             out headersStart, out headersStop, out hasExtraHeaders);
         if (pos < 0) {
@@ -486,7 +518,13 @@ public class HttpRequest {
             req.parseStatus = 400;
         }
         if ((keepRawHeaders || hasExtraHeaders) && headersStop > headersStart) {
-            req.rawHeaders = head.Slice(headersStart, headersStop - headersStart).ToString();
+            int rawLen = headersStop - headersStart;
+            if (prevRawHeaders != null && prevRawHeaders.Length == rawLen &&
+                head.Slice(headersStart, rawLen).Equals(prevRawHeaders)) {
+                req.rawHeaders = prevRawHeaders;
+            } else {
+                req.rawHeaders = head.Slice(headersStart, rawLen).ToString();
+            }
         }
 
         req.bodyStart = pos;
@@ -593,6 +631,9 @@ public class HttpRequest {
         if (HttpRequest.NameIs(name, "authorization")) { return this.authorization; }
         if (HttpRequest.NameIs(name, "cookie")) { return this.cookie; }
         if (HttpRequest.NameIs(name, "user-agent")) { return this.userAgent; }
+        if (HttpRequest.NameIs(name, "accept")) {
+            if (this.accept.Length > 0 || this.rawHeaders.Length == 0) { return this.accept; }
+        }
         // 在 rawHeaders 中搜索（按字节扫描；只分配返回值本身）
         int pos = 0;
         int len = this.rawHeaders.Length;
@@ -665,6 +706,11 @@ public class HttpRequest {
         if (HttpRequest.NameIs(name, "user-agent")) {
             return StringView.FromString(this.userAgent);
         }
+        if (HttpRequest.NameIs(name, "accept")) {
+            if (this.accept.Length > 0 || this.rawHeaders == null || this.rawHeaders.Length == 0) {
+                return StringView.FromString(this.accept);
+            }
+        }
         if (this.rawHeaders == null || this.rawHeaders.Length == 0) {
             return StringView.Empty();
         }
@@ -711,6 +757,11 @@ public class HttpRequest {
         }
         if (HttpRequest.NameIs(name, "user-agent")) {
             return this.userAgent.AsSpan();
+        }
+        if (HttpRequest.NameIs(name, "accept")) {
+            if (this.accept.Length > 0 || this.rawHeaders == null || this.rawHeaders.Length == 0) {
+                return this.accept.AsSpan();
+            }
         }
         if (this.rawHeaders == null || this.rawHeaders.Length == 0) {
             return "".AsSpan();
