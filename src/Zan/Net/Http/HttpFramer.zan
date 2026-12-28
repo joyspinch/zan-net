@@ -227,6 +227,15 @@ public class HttpFramer : IDisposable {
     // 太迟）。只接收仍在 cap 内的字节，并在追加后再次核验，保证恶意
     // 头不会先进入待处理缓冲。返回收到的字节数；超限返回 -431，
     // 对端关闭返回 0。
+    private int ClampHeadReadSize(int room) {
+        int want = this.bufCap;
+        if (want > room) { want = room; }
+        int freeTail = this.pend.capacity - this.pend.length;
+        int stepCap = freeTail >= 2048 ? freeTail : (this.pend.capacity < 16384 ? 16384 : this.bufCap);
+        if (want > stepCap) { want = stepCap; }
+        return want;
+    }
+
     public async int FillHead(int maxHeaderBytes) {
         int room = maxHeaderBytes - this.pend.Length();
         if (room <= 0) { return -431; }
@@ -272,8 +281,9 @@ public class HttpFramer : IDisposable {
             if (this.pend.Length() > maxHeaderBytes) { return -431; }
             return n;
         }
-        this.pend.EnsureRoom(want);
-        n = await Socket.RecvOv(this.sock, this.pend.data + (nint)this.pend.length, want);
+        int sockWant = this.ClampHeadReadSize(room);
+        this.pend.EnsureRoom(sockWant);
+        n = await Socket.RecvOv(this.sock, this.pend.data + (nint)this.pend.length, sockWant);
         if (n <= 0) {
             this.closed = true;
             return 0;
@@ -340,13 +350,14 @@ public class HttpFramer : IDisposable {
             Socket.SetNonBlocking(this.sock);
             this.nonBlocking = true;
         }
-        this.pend.EnsureRoom(want);
-        long raw = Socket.ReactorRecvPtr(this.sock, this.pend.data + (nint)this.pend.length, (long)want, 0);
-        if (raw > 0) {
+        int sockWant = this.ClampHeadReadSize(room);
+        this.pend.EnsureRoom(sockWant);
+        long raw = Socket.TryFastRecvPtr(this.sock, this.pend.data + (nint)this.pend.length, sockWant);
+        if (raw > 0L) {
             this.pend.SetLength(this.pend.length + (int)raw);
             return true;
         }
-        if (raw == 0 || raw < -1) {
+        if (raw == 0L || raw < -2L) {
             this.closed = true;
         }
         return false;
@@ -422,11 +433,11 @@ public class HttpFramer : IDisposable {
                     Socket.SetNonBlocking(this.sock);
                     this.nonBlocking = true;
                 }
-                this.pend.EnsureRoom(want);
-                raw = Socket.ReactorRecvPtr(this.sock, this.pend.data + (nint)this.pend.length,
-                    (long)want, 0);
+                int sockWant = this.ClampHeadReadSize(room);
+                this.pend.EnsureRoom(sockWant);
+                raw = Socket.TryFastRecvPtr(this.sock, this.pend.data + (nint)this.pend.length, sockWant);
             }
-            if (raw > 0) {
+            if (raw > 0L) {
                 int n = (int)raw;
                 if (measure && this.HeadStartUs == 0) {
                     this.HeadStartUs = Stopwatch.GetMicroseconds();
@@ -445,7 +456,7 @@ public class HttpFramer : IDisposable {
                     headerEnd = -431;
                     return true;
                 }
-            } else if (raw == -1) {
+            } else if (raw == -1L || raw == -2L) {
                 headerEnd = 0;
                 return false;
             } else {
@@ -502,8 +513,9 @@ public class HttpFramer : IDisposable {
                 if (n > room) { return -431; }
                 this.pend.WriteRaw(sb, n);
             } else {
-                this.pend.EnsureRoom(want);
-                n = await Socket.RecvOv(this.sock, this.pend.data + (nint)this.pend.length, want);
+                int sockWant = this.ClampHeadReadSize(room);
+                this.pend.EnsureRoom(sockWant);
+                n = await Socket.RecvOv(this.sock, this.pend.data + (nint)this.pend.length, sockWant);
                 if (n <= 0) {
                     this.closed = true;
                     return 0;

@@ -210,6 +210,10 @@ public class Socket : IDisposable {
         return NetRuntime.ReactorRecvPtr(sock, buf, len, flags);
     }
 
+    internal static long TryFastRecvPtr(nint sock, nint buf, int maxLen) {
+        return NetRuntime.ReactorTryFastRecv(sock, buf, maxLen);
+    }
+
     public static int ReactorReady(nint sock, int writeReady) {
         return NetRuntime.ReactorReady(sock, writeReady);
     }
