@@ -920,7 +920,7 @@ public class Http2ClientConnection : IDisposable {
                 int n = 0;
                 TlsStream? ts = this.tls;
                 if (ts != null) {
-                    n = await ts.RecvPtrAsync((nint)this.readPlainAhead, this.readPlainAhead.Length);
+                    n = await ts.RecvBytesAsync(this.readPlainAhead, 0, this.readPlainAhead.Length);
                 } else {
                     if (this.sock < 0) { break; }
                     n = await Socket.RecvPtrAsync(this.sock, (nint)this.readPlainAhead, this.readPlainAhead.Length);

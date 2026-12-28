@@ -186,8 +186,9 @@ class Program {
         File.WriteAllText("_scratch/tls_ca_cert.pem", CA_CERT);
         TestPssSigning();
 
-        TlsContext serverTls = TlsContext.CreateServer("_scratch/tls_srv_cert.pem", "_scratch/tls_srv_key.pem");
+        TlsContext? serverTls = TlsContext.CreateServer("_scratch/tls_srv_cert.pem", "_scratch/tls_srv_key.pem");
         Check(serverTls != null, "server tls ctx ok");
+        if (serverTls == null) { return 1; }
         Task.Spawn(ServerLoop(serverTls));
         await Task.Delay(80);
 

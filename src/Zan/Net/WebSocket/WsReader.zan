@@ -351,6 +351,70 @@ public class WsReader {
         return true;
     }
 
+    // 单帧无分片字节直出快路径（FIN=1、RSV=0、Text/Binary）：就地 SIMD 去掩码并直接拷入调用方 dst[dstOffset..]，
+    // 全程零 string / WsFrame / byte[] 堆分配；dst 容量不足或非单帧数据帧时返回 false。
+    public bool TryTakeFastBytes(int total, bool requireMasked, byte[] dst, int dstOffset, out int opcodeOut, out int lenOut) {
+        opcodeOut = 0;
+        lenOut = 0;
+        if (dst == null || dstOffset < 0 || total < 2 || total > this.Buffered()) { return false; }
+        int s = this.start;
+        byte[] b = this.buf;
+        int b0 = b[s] & 255;
+        int b1 = b[s + 1] & 255;
+        if ((b0 & 128) == 0 || (b0 & 112) != 0) { return false; }
+        int op = b0 & 15;
+        if (op != WsOpcode.Text && op != WsOpcode.Binary) { return false; }
+        bool masked = (b1 & 128) != 0;
+        if (masked != requireMasked) { return false; }
+        int payloadLen = b1 & 127;
+        int off = s + 2;
+        if (payloadLen == 126) {
+            if (total < 4) { return false; }
+            payloadLen = ((b[s + 2] & 255) << 8) + (b[s + 3] & 255);
+            if (payloadLen < 126) { return false; }
+            off = s + 4;
+        } else if (payloadLen == 127) {
+            if (total < 10) { return false; }
+            if ((b[s + 2] & 255) != 0 || (b[s + 3] & 255) != 0
+                || (b[s + 4] & 255) != 0 || (b[s + 5] & 255) != 0
+                || (b[s + 6] & 128) != 0) {
+                return false;
+            }
+            payloadLen = ((b[s + 6] & 255) << 24) + ((b[s + 7] & 255) << 16)
+                + ((b[s + 8] & 255) << 8) + (b[s + 9] & 255);
+            if (payloadLen < 65536) { return false; }
+            off = s + 10;
+        }
+        int maskBytes = masked ? 4 : 0;
+        if (payloadLen > this.maxLen || payloadLen != total - (off - s) - maskBytes) { return false; }
+        if (dstOffset > dst.Length || payloadLen > dst.Length - dstOffset) { return false; }
+        if (masked) {
+            long m0 = (long)(b[off] & 255);
+            long m1 = (long)(b[off + 1] & 255);
+            long m2 = (long)(b[off + 2] & 255);
+            long m3 = (long)(b[off + 3] & 255);
+            off = off + 4;
+            if (payloadLen > 0) {
+                WsFrame.XorMask(b, off, payloadLen, m0, m1, m2, m3);
+            }
+        }
+        if (op == WsOpcode.Text && payloadLen > 0 && !WsFrame.ValidUtf8Bytes(b, off, payloadLen)) {
+            if (masked) {
+                WsFrame.XorMask(b, off, payloadLen,
+                    (long)(b[off - 4] & 255), (long)(b[off - 3] & 255),
+                    (long)(b[off - 2] & 255), (long)(b[off - 1] & 255));
+            }
+            return false;
+        }
+        if (payloadLen > 0) {
+            Buffer.BlockCopy(b, off, dst, dstOffset, payloadLen);
+        }
+        opcodeOut = op;
+        lenOut = payloadLen;
+        this.Consume(total);
+        return true;
+    }
+
     // 按字节下标扫描 CRLFCRLF（避免帧内 NUL 截断）。
     public int FindHeaderEnd() {
         int last = this.len - 4;

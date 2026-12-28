@@ -218,8 +218,8 @@ class Program {
         Console.WriteLine("NetIf ip count: " + Convert.ToString(netIf.ipAddresses.Count));
         IDisposable disp = netIf;
         disp.Dispose();
-        Console.WriteLine("NetIf disposed name null: " + Convert.ToString(netIf.name == null));
-        Console.WriteLine("NetIf disposed ips null: " + Convert.ToString(netIf.ipAddresses == null));
+        Console.WriteLine("NetIf disposed name empty: " + Convert.ToString(netIf.name == ""));
+        Console.WriteLine("NetIf disposed ips empty: " + Convert.ToString(netIf.ipAddresses != null && netIf.ipAddresses.Count == 0));
 
         // 13. NTP RFC 4330 Packet Parsing & Validation
         Console.WriteLine("-- 13. NTP RFC 4330 --");

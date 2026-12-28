@@ -681,7 +681,14 @@ public class Socket : IDisposable {
     // 。不拥塞的套接字上，整个负载一次系统调用即发出
     // 且无需挂起，省去每条消息一次 reactor 往返。
     public static async int SendAsync(nint sock, string data, int len) {
-        int totalSent = 0;
+        if (data == null || len <= 0) { return 0; }
+        int first = (int)ReactorSendPtr(sock, (nint)data, (long)len, 0);
+        if (first == len) { return len; }
+        if (first == 0 || first < -1) { return 0; }
+        int totalSent = first > 0 ? first : 0;
+        if (first == -1) {
+            await Socket.WriteReady(sock);
+        }
         while (totalSent < len) {
             int sent = (int)ReactorSendPtr(sock, (nint)data + (nint)totalSent, (long)(len - totalSent), 0);
             if (sent > 0) {
@@ -699,10 +706,16 @@ public class Socket : IDisposable {
         return totalSent;
     }
 
-    // 异步发送字节数组切片。零堆内存分配与零额外拷贝。
+    // 异步发送字节数组切片。零堆内存分配与零额外拷贝；首拍立即发完时走同步前缀快退。
     public static async int SendAsync(nint sock, byte[] data, int len) {
         if (data == null || len <= 0 || len > data.Length) { return 0; }
-        int totalSent = 0;
+        int first = (int)ReactorSendPtr(sock, (nint)data, (long)len, 0);
+        if (first == len) { return len; }
+        if (first == 0 || first < -1) { return 0; }
+        int totalSent = first > 0 ? first : 0;
+        if (first == -1) {
+            await Socket.WriteReady(sock);
+        }
         while (totalSent < len) {
             int sent = (int)ReactorSendPtr(sock, (nint)data + (nint)totalSent, (long)(len - totalSent), 0);
             if (sent > 0) {
@@ -721,7 +734,13 @@ public class Socket : IDisposable {
     // 异步发送字节数组指定偏移和长度的切片。零堆内存分配与零额外拷贝。
     public static async int SendBytesAsync(nint sock, byte[] data, int offset, int len) {
         if (data == null || offset < 0 || len <= 0 || offset + len > data.Length) { return 0; }
-        int totalSent = 0;
+        int first = (int)ReactorSendPtr(sock, (nint)data + (nint)offset, (long)len, 0);
+        if (first == len) { return len; }
+        if (first == 0 || first < -1) { return 0; }
+        int totalSent = first > 0 ? first : 0;
+        if (first == -1) {
+            await Socket.WriteReady(sock);
+        }
         while (totalSent < len) {
             int sent = (int)ReactorSendPtr(sock, (nint)data + (nint)offset + (nint)totalSent, (long)(len - totalSent), 0);
             if (sent > 0) {
@@ -740,7 +759,13 @@ public class Socket : IDisposable {
     // 异步发送裸内存指针区域。零堆分配与零内存拷贝。
     public static async int SendPtrAsync(nint sock, nint ptr, int len) {
         if (ptr == (nint)0 || len <= 0) { return 0; }
-        int totalSent = 0;
+        int first = (int)ReactorSendPtr(sock, ptr, (long)len, 0);
+        if (first == len) { return len; }
+        if (first == 0 || first < -1) { return 0; }
+        int totalSent = first > 0 ? first : 0;
+        if (first == -1) {
+            await Socket.WriteReady(sock);
+        }
         while (totalSent < len) {
             int sent = (int)ReactorSendPtr(sock, ptr + (nint)totalSent, (long)(len - totalSent), 0);
             if (sent > 0) {
@@ -760,7 +785,13 @@ public class Socket : IDisposable {
     public static async int SendViewAsync(nint sock, StringView view) {
         if (view.ptr == (nint)0 || view.length <= 0) { return 0; }
         int len = view.length;
-        int totalSent = 0;
+        int first = (int)ReactorSendPtr(sock, view.ptr, (long)len, 0);
+        if (first == len) { return len; }
+        if (first == 0 || first < -1) { return 0; }
+        int totalSent = first > 0 ? first : 0;
+        if (first == -1) {
+            await Socket.WriteReady(sock);
+        }
         while (totalSent < len) {
             int sent = (int)ReactorSendPtr(sock, view.ptr + (nint)totalSent, (long)(len - totalSent), 0);
             if (sent > 0) {
@@ -784,8 +815,16 @@ public class Socket : IDisposable {
 
     // 异步发送整串字符串。
     public static async int SendStringAsync(nint sock, string data) {
-        int len = data != null ? data.Length : 0;
-        int totalSent = 0;
+        if (data == null) { return 0; }
+        int len = data.Length;
+        if (len <= 0) { return 0; }
+        int first = (int)ReactorSendPtr(sock, (nint)data, (long)len, 0);
+        if (first == len) { return len; }
+        if (first == 0 || first < -1) { return 0; }
+        int totalSent = first > 0 ? first : 0;
+        if (first == -1) {
+            await Socket.WriteReady(sock);
+        }
         while (totalSent < len) {
             int sent = (int)ReactorSendPtr(sock, (nint)data + (nint)totalSent, (long)(len - totalSent), 0);
             if (sent > 0) {
@@ -809,6 +848,10 @@ public class Socket : IDisposable {
     // 异步接收数据到字节数组，避免中间字符串分配与拷贝。正常读到返回实际字节数，对端关闭返回 0。
     public static async int RecvBytesAsync(nint sock, byte[] buf, int maxLen) {
         if (buf == null || maxLen <= 0) { return 0; }
+        int clampLen = maxLen <= buf.Length ? maxLen : buf.Length;
+        if (clampLen <= 0) { return 0; }
+        long fast = NetRuntime.ReactorTryFastRecv(sock, (nint)buf, clampLen);
+        if (fast >= 0L) { return (int)fast; }
         int n = await Socket.RecvOv(sock, buf, maxLen);
         if (n < 0) { return 0; }
         return n;
@@ -818,6 +861,13 @@ public class Socket : IDisposable {
     // 超时返回 -1；对端关闭返回 0；正常返回读取字节数。
     public static async int RecvBytesAsync(nint sock, byte[] buf, int maxLen, int timeoutMs) {
         if (buf == null || maxLen <= 0) { return 0; }
+        int clampLen = maxLen <= buf.Length ? maxLen : buf.Length;
+        if (clampLen <= 0) { return 0; }
+        long fast = NetRuntime.ReactorTryFastRecv(sock, (nint)buf, clampLen);
+        if (fast >= 0L) {
+            if (timeoutMs > 0) { Socket.MarkRecvTimeout(false); }
+            return (int)fast;
+        }
         if (timeoutMs <= 0) {
             int n0 = await Socket.RecvOv(sock, buf, maxLen);
             if (n0 < 0) { return 0; }
@@ -835,6 +885,8 @@ public class Socket : IDisposable {
     // 异步接收数据到裸指针内存，零中间字符串与零额外拷贝。正常读到返回实际字节数，对端关闭返回 0。
     public static async int RecvPtrAsync(nint sock, nint ptr, int maxLen) {
         if (ptr == (nint)0 || maxLen <= 0) { return 0; }
+        long fast = NetRuntime.ReactorTryFastRecv(sock, ptr, maxLen);
+        if (fast >= 0L) { return (int)fast; }
         int n = await Socket.RecvOv(sock, ptr, maxLen);
         if (n < 0) { return 0; }
         return n;
@@ -844,6 +896,11 @@ public class Socket : IDisposable {
     // 超时返回 -1；对端关闭返回 0；正常返回读取字节数。
     public static async int RecvPtrAsync(nint sock, nint ptr, int maxLen, int timeoutMs) {
         if (ptr == (nint)0 || maxLen <= 0) { return 0; }
+        long fast = NetRuntime.ReactorTryFastRecv(sock, ptr, maxLen);
+        if (fast >= 0L) {
+            if (timeoutMs > 0) { Socket.MarkRecvTimeout(false); }
+            return (int)fast;
+        }
         if (timeoutMs <= 0) {
             int n0 = await Socket.RecvOv(sock, ptr, maxLen);
             if (n0 < 0) { return 0; }
@@ -902,16 +959,16 @@ public class Socket : IDisposable {
     // 关闭时为 true。通过同步辅助函数写入，因为在 async 方法内给
     // 静态变量赋值会被按值捕获。
     public static bool LastRecvTimedOut() {
-        if (Socket.tlRecvTimedOut == null) { return false; }
-        return Socket.tlRecvTimedOut.Value;
+        return Socket.tlRecvTimedOut;
     }
 
-    private static ThreadLocal<bool> tlRecvTimedOut = new ThreadLocal<bool>();
+    [ThreadStatic]
+    private static bool tlRecvTimedOut;
 
-    // 更新 LastRecvTimedOut 报告的标志（见带超时 RecvAsync）。
+    // 更新 LastRecvTimedOut 报告的标志（纯线程局部读写，消除跨核伪共享；常见未超时路径仅在标志曾置位时才写回）。
     internal static void MarkRecvTimeout(bool timedOut) {
-        if (Socket.tlRecvTimedOut != null) {
-            Socket.tlRecvTimedOut.Value = timedOut;
+        if (Socket.tlRecvTimedOut != timedOut) {
+            Socket.tlRecvTimedOut = timedOut;
         }
     }
 

@@ -43,9 +43,38 @@ public class WsWriter {
         this.len = this.len + n;
     }
 
+    // 追加已编码字节数组切片。
+    public void AppendBytes(byte[] src, int offset, int n) {
+        if (src == null || offset < 0 || n <= 0 || offset + n > src.Length) { return; }
+        this.Ensure(this.len + n);
+        Buffer.BlockCopy(src, offset, this.buf, this.len, n);
+        this.len = this.len + n;
+    }
+
     // 缓冲中是否有待发字节。
     public bool Pending() {
         return this.len > 0;
+    }
+
+    private static int WriteUnmaskedHeader(byte[] b, int pos, int opcode, int n) {
+        b[pos] = (byte)(128 + opcode);
+        if (n > 65535) {
+            b[pos + 1] = 127;
+            b[pos + 2] = 0; b[pos + 3] = 0; b[pos + 4] = 0; b[pos + 5] = 0;
+            b[pos + 6] = (byte)((n >> 24) & 255);
+            b[pos + 7] = (byte)((n >> 16) & 255);
+            b[pos + 8] = (byte)((n >> 8) & 255);
+            b[pos + 9] = (byte)(n & 255);
+            return 10;
+        }
+        if (n > 125) {
+            b[pos + 1] = 126;
+            b[pos + 2] = (byte)((n >> 8) & 255);
+            b[pos + 3] = (byte)(n & 255);
+            return 4;
+        }
+        b[pos + 1] = (byte)n;
+        return 2;
     }
 
     // 直接编码无掩码服务端帧（FIN=1）到写缓冲，免 WsFrame 与临时 byte[] 分配。
@@ -55,26 +84,39 @@ public class WsWriter {
         this.Ensure(this.len + hlen + n);
         int pos = this.len;
         byte[] b = this.buf;
-        b[pos] = (byte)(128 + opcode);
-        if (n > 65535) {
-            b[pos + 1] = 127;
-            b[pos + 2] = 0; b[pos + 3] = 0; b[pos + 4] = 0; b[pos + 5] = 0;
-            b[pos + 6] = (byte)((n >> 24) & 255);
-            b[pos + 7] = (byte)((n >> 16) & 255);
-            b[pos + 8] = (byte)((n >> 8) & 255);
-            b[pos + 9] = (byte)(n & 255);
-        } else if (n > 125) {
-            b[pos + 1] = 126;
-            b[pos + 2] = (byte)((n >> 8) & 255);
-            b[pos + 3] = (byte)(n & 255);
-        } else {
-            b[pos + 1] = (byte)n;
-        }
-        pos = pos + hlen;
+        int written = WsWriter.WriteUnmaskedHeader(b, pos, opcode, n);
+        pos = pos + written;
         if (n > 0 && data != null) {
             Buffer.CopyString(data, 0, b, pos, n);
         }
         this.len = pos + n;
+    }
+
+    // 直接编码字节切片为无掩码服务端帧（FIN=1）到写缓冲，零字符串转换。
+    public void AppendUnmaskedFrameBytes(int opcode, byte[] data, int offset, int n) {
+        if (n < 0) { return; }
+        int hlen = WsFrame.HeaderLen(n);
+        this.Ensure(this.len + hlen + n);
+        int pos = this.len;
+        byte[] b = this.buf;
+        int written = WsWriter.WriteUnmaskedHeader(b, pos, opcode, n);
+        pos = pos + written;
+        if (n > 0 && data != null) {
+            Buffer.BlockCopy(data, offset, b, pos, n);
+        }
+        this.len = pos + n;
+    }
+
+    // 预编码无掩码服务端帧（供 WsHub 多连接广播单次封帧复用）。
+    public static byte[] EncodeUnmaskedFrame(int opcode, string data, int n) {
+        if (n < 0) { n = 0; }
+        int hlen = WsFrame.HeaderLen(n);
+        byte[] frame = new byte[hlen + n];
+        int written = WsWriter.WriteUnmaskedHeader(frame, 0, opcode, n);
+        if (n > 0 && data != null) {
+            Buffer.CopyString(data, 0, frame, written, n);
+        }
+        return frame;
     }
 
     // 同步尝试清空发送缓冲；全部写出返回 >= 0，未完全写出（保留剩余待发字节）返回 -1。

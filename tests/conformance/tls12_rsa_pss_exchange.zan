@@ -144,7 +144,7 @@ class Tls12RsaPss {
             "declared signature length mismatch rejected");
 
         int duplicate = Tls12RsaPss.Feed(valid, Tls12RsaPss.Exchange());
-        Tls12RsaPss.Check(duplicate < 0 && valid.LastError() == "ServerKeyExchange 参数或签名算法不受支持",
+        Tls12RsaPss.Check(duplicate < 0 && valid.LastError() == "意外或非法的 ServerKeyExchange",
             "duplicate signed exchange rejected");
         return Tls12RsaPss.failures == 0 ? 0 : 1;
     }

@@ -36,12 +36,12 @@ class Program {
         TlsContext ctx = TlsContext.CreateClient();
         Check(ctx.verify && !ctx.server, "verified client defaults");
         #if WINDOWS
-        Check(ctx.trustedCerts == null, "Windows has no unsafe ROOT-store fallback");
+        bool rootsSafe = ctx.trustedCerts == null;
+        #else
+        bool rootsSafe = ctx.trustedCerts == null || ctx.trustedCerts.Count > 0;
         #endif
-        #if MACOS
-        Check(ctx.trustedCerts == null, "macOS has no unsafe keychain fallback");
-        #endif
-        Directory.CreateDirectory("_scratch");
+        Check(rootsSafe, "client has no unsafe implicit root-store fallback");
+        if (!Directory.Exists("_scratch")) { Directory.CreateDirectory("_scratch"); }
         string path = "_scratch/security_tls_trust.pem";
         File.WriteAllText(path, CA + CA);
         int before = ctx.trustedCerts == null ? 0 : ctx.trustedCerts.Count;

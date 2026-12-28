@@ -86,8 +86,8 @@ Router 404 status: 404
 -- 12. NetworkInterface & IDisposable --
 NetIf name before: eth0
 NetIf ip count: 1
-NetIf disposed name null: true
-NetIf disposed ips null: true
+NetIf disposed name empty: true
+NetIf disposed ips empty: true
 -- 13. NTP RFC 4330 --
 NTP valid parsed secs: 1700000000
 NTP KoD parsed: -1
