@@ -162,6 +162,7 @@ public class HttpServer : IDisposable {
     // 而非忙等。
     public async void Start() {
         if (this.workerCount > 1) {
+            WorkerHttp.Install();
             Worker w = new Worker("http", this.host, this.port);
             w.count = this.workerCount;
             w.onHttpRequest = this.requestHandler;

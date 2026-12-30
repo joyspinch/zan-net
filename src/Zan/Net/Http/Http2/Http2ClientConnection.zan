@@ -51,7 +51,7 @@ public class Http2ClientConnection : IDisposable {
     private byte[] hpackScratchBuf;
     private List<HpackHeader> reqHeadersScratch;
     private HpackHeader reqMethodH;
-    private long frameLoopTask;
+    private Task? frameLoopTask;
     private long lastWindowTask;
     private HpackHeader reqPathH;
     private HpackHeader reqSchemeH;
@@ -139,7 +139,7 @@ public class Http2ClientConnection : IDisposable {
         }
 
         // 3. 启动后台帧派发协程
-        conn.frameLoopTask = Task.Spawn(conn.RunFrameLoopAsync());
+        conn.frameLoopTask = Task.Run(conn.RunFrameLoopAsync());
         return conn;
     }
 
@@ -215,7 +215,7 @@ public class Http2ClientConnection : IDisposable {
         }
 
         // 3. 启动后台帧派发协程
-        conn.frameLoopTask = Task.Spawn(conn.RunFrameLoopAsync());
+        conn.frameLoopTask = Task.Run(conn.RunFrameLoopAsync());
         return conn;
     }
 
@@ -262,7 +262,11 @@ public class Http2ClientConnection : IDisposable {
         } catch (Exception ex) {
             // Frame-loop boundary: malformed peer input fails all outstanding requests.
             this.connected = false;
-        } finally { this.Close(); this.ReleaseTransport(); }
+        } finally {
+            this.Close();
+            this.ReleaseTransport();
+            lock (this.activeStreams) { this.frameLoopTask = null; }
+        }
     }
 
     // 帧分发路由核心（同步快路径）：返回 0=已完成；1=需异步发 SETTINGS/PING/WINDOW_UPDATE 应答。
@@ -1024,6 +1028,19 @@ public class Http2ClientConnection : IDisposable {
         if (increment <= 0) { return; }
         byte[] wu = Http2Frame.BuildWindowUpdate(streamId, increment);
         await this.SendRawAsync(wu, wu.Length);
+    }
+
+    // 异步关闭连接并等待后台帧循环完全退出，确保 TLS/HPACK 等连接级资源在返回前释放完毕。
+    public async void CloseAsync() {
+        Task? loop = null;
+        lock (this.activeStreams) {
+            loop = this.frameLoopTask;
+            this.frameLoopTask = null;
+        }
+        this.Close();
+        if (loop != null) {
+            await loop;
+        }
     }
 
     public void Dispose() {
