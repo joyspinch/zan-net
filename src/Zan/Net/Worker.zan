@@ -430,6 +430,21 @@ public partial class Worker {
     private static int totalSpawned = 0;
     private static int maxTotalSpawns = 512;
 
+    // 按总进程数与 CPU 核数计算多进程模式下单个 worker 的默认协程线程数，避免 N 进程×满线程池的线程过载。
+    private static int DefaultChildCoWorkers(int procs) {
+        if (procs <= 1) { return 0; }
+        int cores = Environment.ProcessorCount;
+        if (cores < 1) { cores = 1; }
+        #if MACOS
+        int cap = cores > 4 ? 4 : cores;
+        #else
+        int cap = cores > 16 ? 16 : cores;
+        #endif
+        int per = cap / procs;
+        if (per < 1) { per = 1; }
+        return per;
+    }
+
     // Master 派生一个 worker 子进程（wid 从 1 起）：经环境变量传递 worker id、
     // 控制端口、统计表句柄、日志目录与共享表句柄；通过 Process.StartProgram 直接以
     // 原生系统调用（Windows CreateProcessW / POSIX fork+execvp+setsid）安全派生，
@@ -448,6 +463,15 @@ public partial class Worker {
         List<string> shareNameSnap = new List<string>();
         List<long> shareHandleSnap = new List<long>();
         ShareSnapshot(shareNameSnap, shareHandleSnap);
+        string? prevCoWorkers = Environment.GetEnvironmentVariable("ZAN_CO_WORKERS");
+        bool setAutoCoWorkers = false;
+        if (prevCoWorkers == null || prevCoWorkers.Length == 0) {
+            int autoCo = DefaultChildCoWorkers(MaxCount());
+            if (autoCo > 0) {
+                Environment.SetEnvironmentVariable("ZAN_CO_WORKERS", Convert.ToString(autoCo));
+                setAutoCoWorkers = true;
+            }
+        }
         Environment.SetEnvironmentVariable("ZAN_WORKER_ID", Convert.ToString(wid));
         Environment.SetEnvironmentVariable("ZAN_CTL_PORT", Convert.ToString(ctl));
         Environment.SetEnvironmentVariable("ZAN_STATS_HANDLE", Convert.ToString(statOsHandle));
@@ -457,6 +481,9 @@ public partial class Worker {
                 Convert.ToString(shareHandleSnap[s]));
         }
         int rc = Process.StartProgram(exe, logPath);
+        if (setAutoCoWorkers) {
+            Environment.SetEnvironmentVariable("ZAN_CO_WORKERS", null);
+        }
         Environment.SetEnvironmentVariable("ZAN_WORKER_ID", null);
         Environment.SetEnvironmentVariable("ZAN_CTL_PORT", null);
         Environment.SetEnvironmentVariable("ZAN_STATS_HANDLE", null);
