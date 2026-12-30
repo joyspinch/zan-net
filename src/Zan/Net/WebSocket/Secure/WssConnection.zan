@@ -25,50 +25,8 @@ public class WssConnection : IDisposable {
         this.disposeLock = new object();
     }
 
-    private byte[] EnsureSendScratch(int need) {
-        if (need <= 0) {
-            return this.sendScratch != null ? this.sendScratch : new byte[4096];
-        }
-        if (this.sendScratch == null || this.sendScratch.Length < need) {
-            long cap = this.sendScratch != null && this.sendScratch.Length > 0 ? (long)this.sendScratch.Length : 4096L;
-            while (cap < (long)need) { cap = cap * 2L; }
-            if (cap > 2147483647L) { cap = (long)need; }
-            this.sendScratch = new byte[(int)cap];
-        }
-        return this.sendScratch;
-    }
-
-    private static int WriteServerFrameHeader(byte[] buf, int opcode, int len) {
-        buf[0] = (byte)(128 + opcode);
-        if (len > 65535) {
-            buf[1] = 127;
-            buf[2] = 0; buf[3] = 0; buf[4] = 0; buf[5] = 0;
-            buf[6] = (byte)((len >> 24) & 255);
-            buf[7] = (byte)((len >> 16) & 255);
-            buf[8] = (byte)((len >> 8) & 255);
-            buf[9] = (byte)(len & 255);
-            return 10;
-        }
-        if (len > 125) {
-            buf[1] = 126;
-            buf[2] = (byte)((len >> 8) & 255);
-            buf[3] = (byte)(len & 255);
-            return 4;
-        }
-        buf[1] = (byte)len;
-        return 2;
-    }
-
     internal static byte[] EncodeServerTextFrame(string text, out int frameLen) {
-        int len = text != null ? text.Length : 0;
-        int hlen = WsFrame.HeaderLen(len);
-        frameLen = hlen + len;
-        byte[] buf = new byte[frameLen];
-        int off = WssConnection.WriteServerFrameHeader(buf, WsOpcode.Text, len);
-        if (len > 0) {
-            Buffer.CopyString(text, 0, buf, off, len);
-        }
-        return buf;
+        return WebSocketConnection.EncodeServerTextFrame(text, out frameLen);
     }
 
     internal async int SendEncodedAsync(byte[] encoded, int frameLen) {
@@ -148,39 +106,19 @@ public class WssConnection : IDisposable {
         return sent < 0 ? -1 : frameLen;
     }
 
-    private async int SendRawTextFrameAsync(int opcode, string data, int len) {
+    private async int SendRawFrameAsync(int opcode, string? text, byte[]? bytes, int len) {
         if (len < 0) { return -1; }
         AsyncRwLock? lk = this.sendLock;
         if (lk == null) { return -1; }
         if (!lk.TryEnterWrite()) { await lk.EnterWrite(); }
         try {
             if (this.stream == null) { return -1; }
-            int hlen = WsFrame.HeaderLen(len);
-            int total = hlen + len;
-            byte[] buf = this.EnsureSendScratch(total);
-            int off = WssConnection.WriteServerFrameHeader(buf, opcode, len);
-            if (len > 0 && data != null) {
-                Buffer.CopyString(data, 0, buf, off, len);
-            }
-            return await this.SendEncodedLockedAsync(buf, total);
-        } finally {
-            lk.ExitWrite();
-        }
-    }
-
-    private async int SendRawBytesFrameAsync(int opcode, byte[] data, int len) {
-        if (len < 0) { return -1; }
-        AsyncRwLock? lk = this.sendLock;
-        if (lk == null) { return -1; }
-        if (!lk.TryEnterWrite()) { await lk.EnterWrite(); }
-        try {
-            if (this.stream == null) { return -1; }
-            int hlen = WsFrame.HeaderLen(len);
-            int total = hlen + len;
-            byte[] buf = this.EnsureSendScratch(total);
-            int off = WssConnection.WriteServerFrameHeader(buf, opcode, len);
-            if (len > 0 && data != null) {
-                Buffer.BlockCopy(data, 0, buf, off, len);
+            int total = WsFrame.HeaderLen(len) + len;
+            byte[] buf = WebSocketConnection.EnsureScratch(ref this.sendScratch, total);
+            int off = WebSocketConnection.WriteServerFrameHeader(buf, opcode, len);
+            if (len > 0) {
+                if (text != null) { Buffer.CopyString(text, 0, buf, off, len); }
+                else if (bytes != null) { Buffer.BlockCopy(bytes, 0, buf, off, len); }
             }
             return await this.SendEncodedLockedAsync(buf, total);
         } finally {
@@ -190,31 +128,31 @@ public class WssConnection : IDisposable {
 
     internal async int SendTextWithOpcodeAsync(int opcode, string data, int len) {
         if (!this.connected || data == null || len < 0) { return -1; }
-        return await this.SendRawTextFrameAsync(opcode, data, len);
+        return await this.SendRawFrameAsync(opcode, data, null, len);
     }
 
     internal async int SendPongAsync(string payload, int len) {
         if (!this.connected || len < 0) { return -1; }
-        return await this.SendRawTextFrameAsync(WsOpcode.Pong, payload, len);
+        return await this.SendRawFrameAsync(WsOpcode.Pong, payload, null, len);
     }
 
     // 异步发送文本帧（RFC 6455 Opcode 1）：零 text.ToBytes() / 零 WsFrame 中间分配
     public async int SendAsync(string text) {
         if (!this.connected || text == null) { return -1; }
-        return await this.SendRawTextFrameAsync(WsOpcode.Text, text, text.Length);
+        return await this.SendRawFrameAsync(WsOpcode.Text, text, null, text.Length);
     }
 
     // 异步发送二进制帧（RFC 6455 Opcode 2）
     public async int SendBytesAsync(byte[] data, int len) {
         if (!this.connected || data == null || len <= 0 || len > data.Length) { return -1; }
-        return await this.SendRawBytesFrameAsync(WsOpcode.Binary, data, len);
+        return await this.SendRawFrameAsync(WsOpcode.Binary, null, data, len);
     }
 
     // 发送 Ping 探活帧（RFC 6455 Opcode 9）
     public async void PingAsync() {
         if (!this.connected) { return; }
         try {
-            int _r = await this.SendRawTextFrameAsync(WsOpcode.Ping, "", 0);
+            int _r = await this.SendRawFrameAsync(WsOpcode.Ping, "", null, 0);
         } catch (Exception ex) {
             this.connected = false;
         }
@@ -226,7 +164,7 @@ public class WssConnection : IDisposable {
         if (!this.connected) { return; }
         this.connected = false;
         try {
-            int _r = await this.SendRawTextFrameAsync(WsOpcode.Close, "", 0);
+            int _r = await this.SendRawFrameAsync(WsOpcode.Close, "", null, 0);
         } catch (Exception ex) {
             // best-effort: ignore non-fatal transport send/flush failure
         } finally {

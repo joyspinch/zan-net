@@ -1,0 +1,4 @@
+
+namespace Zan.Net.Http;
+
+public async delegate int FramerRecvBytesFn(byte[] buf, int offset, int cap);

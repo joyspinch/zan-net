@@ -1,5 +1,3 @@
-using System;
-using System.Text;
 
 namespace Zan.Net.Mail;
 

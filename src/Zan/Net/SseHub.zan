@@ -1,4 +1,3 @@
-using System;
 using System.Threading;
 using Zan.Net.Sse;
 using Zan.Net.WebSocket;

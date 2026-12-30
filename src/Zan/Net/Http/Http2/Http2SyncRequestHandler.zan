@@ -1,0 +1,5 @@
+using Zan.Net.Http;
+
+namespace Zan.Net.Http.Http2;
+
+public delegate bool Http2SyncRequestHandler(HttpRequest req, out HttpResponse resp);

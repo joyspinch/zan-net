@@ -2,7 +2,6 @@ using System;
 using Zan.Net;
 using Zan.Net.Sockets;
 using Zan.Net.Sip;
-using System.Threading;
 
 namespace Zan.Net.Sip;
 

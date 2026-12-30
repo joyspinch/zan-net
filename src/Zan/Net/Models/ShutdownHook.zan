@@ -1,0 +1,5 @@
+
+namespace Zan.Net;
+
+// I/O.
+public async delegate void ShutdownHook();

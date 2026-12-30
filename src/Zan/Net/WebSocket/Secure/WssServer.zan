@@ -4,7 +4,6 @@ using Zan.Net.Http;
 using Zan.Net.Tls;
 using Zan.Net.WebSocket;
 using System.Text;
-using System.Threading;
 
 namespace Zan.Net.WebSocket.Secure;
 

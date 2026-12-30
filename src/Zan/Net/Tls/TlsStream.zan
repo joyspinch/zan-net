@@ -528,9 +528,7 @@ public class TlsStream : IDisposable {
         return -1;
     }
 
-    // 接收解密后的字节到调用方提供的缓冲区。正常关闭返回 0，出错返回 -1。
-    public async int RecvIntoAsync(string buf, int max) {
-        if (!this.open || this.engine == null || buf == null || max < 0 || max > buf.Length) { return -1; }
+    private async int RecvBufferAsync(string? sbuf, byte[]? bbuf, int offset, int max) {
         if (max == 0) { return 0; }
         while (true) {
             bool needFlush = false;
@@ -543,10 +541,8 @@ public class TlsStream : IDisposable {
                 int avail = eng.AvailableAppData();
                 if (avail > 0) {
                     int toRead = avail > max ? max : avail;
-                    int read = eng.RecvAppData(buf, 0, toRead);
-                    if (read > 0) {
-                        return read;
-                    }
+                    int read = sbuf != null ? eng.RecvAppData(sbuf, 0, toRead) : eng.RecvAppData(bbuf!, offset, toRead);
+                    if (read > 0) { return read; }
                 }
 
                 if (eng.IsClosed()) { return 0; }
@@ -565,42 +561,17 @@ public class TlsStream : IDisposable {
         return -1;
     }
 
+    // 接收解密后的字节到调用方提供的缓冲区。正常关闭返回 0，出错返回 -1。
+    public async int RecvIntoAsync(string buf, int max) {
+        if (!this.open || this.engine == null || buf == null || max < 0 || max > buf.Length) { return -1; }
+        return await this.RecvBufferAsync(buf, null, 0, max);
+    }
+
     // 接收解密后的字节到调用方提供的字节数组。正常关闭返回 0，出错返回 -1。
     public async int RecvBytesAsync(byte[] buf, int offset, int max) {
         if (!this.open || this.engine == null || buf == null) { return -1; }
         if (!TlsStream.ValidReceiveRange(buf.Length, offset, max)) { return -1; }
-        if (max == 0) { return 0; }
-        while (true) {
-            bool needFlush = false;
-            lock (this.ioSync) {
-                TlsEngine? eng = this.engine;
-                if (!this.open || eng == null) { return -1; }
-                int step = eng.Step();
-                if (step < 0) { return -1; }
-
-                int avail = eng.AvailableAppData();
-                if (avail > 0) {
-                    int toRead = avail > max ? max : avail;
-                    int read = eng.RecvAppData(buf, offset, toRead);
-                    if (read > 0) {
-                        return read;
-                    }
-                }
-
-                if (eng.IsClosed()) { return 0; }
-                needFlush = eng.OutNetLength() > 0;
-            }
-
-            if (needFlush) {
-                int flushed = await this.FlushOutAsync();
-                if (flushed < 0) { return -1; }
-            }
-
-            int got = await this.PumpInAsync();
-            if (got == 0) { return 0; }
-            if (got < 0) { return -1; }
-        }
-        return -1;
+        return await this.RecvBufferAsync(null, buf, offset, max);
     }
 
     // 加密并发送 len 字节字符串数据。零中间分配直达底层网络缓冲。成功返回明文字节数，失败返回 -1。
@@ -645,41 +616,22 @@ public class TlsStream : IDisposable {
         return await this.SendBytesAsync(data, 0, data.Length);
     }
 
-    // 同步非阻塞读取解密后的字节至调用方字节数组（零协程分配、托管边界安全）。
-    // 返回值：>0 实际读到字节数；0 对端正常关闭；-1 暂无可读密文（EAGAIN）或需异步刷出；-2 出错。
-    public int TryRecvBytesSync(byte[] buf, int offset, int max) {
-        if (!this.open || this.engine == null || buf == null || max <= 0
-            || !TlsStream.ValidReceiveRange(buf.Length, offset, max)) {
-            return -2;
-        }
+    private int TryRecvSyncCore(byte[]? buf, int offset, nint dstPtr, int max) {
         lock (this.ioSync) {
             TlsEngine? eng = this.engine;
-            if (!this.open || eng == null) {
-                return -2;
+            if (!this.open || eng == null) { return -2; }
+            if (eng.Step() < 0) { return -2; }
+            if (eng.AvailableAppData() > 0) {
+                return buf != null ? eng.RecvAppData(buf, offset, max) : eng.RecvAppDataPtr(dstPtr, max);
             }
-            int step = eng.Step();
-            if (step < 0) {
-                return -2;
-            }
-            int avail = eng.AvailableAppData();
-            if (avail > 0) {
-                return eng.RecvAppData(buf, offset, max);
-            }
-            if (eng.IsClosed()) {
-                return 0;
-            }
-            if (eng.OutNetLength() > 0) {
-                return -1;
-            }
-            if (this.sock < 0) {
-                return -2;
-            }
+            if (eng.IsClosed()) { return 0; }
+            if (eng.OutNetLength() > 0) { return -1; }
+            if (this.sock < 0) { return -2; }
             if (!this.nonBlocking) {
                 Socket.SetNonBlocking(this.sock);
                 this.nonBlocking = true;
             }
-            int iter = 0;
-            while (iter < 4) {
+            for (int iter = 0; iter < 4; iter = iter + 1) {
                 byte[] inBuf = eng.PrepareInNet(32768);
                 int inTail = eng.InNetTail();
                 int inCap = inBuf.Length - inTail;
@@ -688,21 +640,12 @@ public class TlsStream : IDisposable {
                 long raw = Socket.ReactorRecvPtr(this.sock, (nint)inBuf + (nint)inTail, (long)inCap, 0);
                 if (raw > 0) {
                     eng.CommitInNet((int)raw);
-                    step = eng.Step();
-                    if (step < 0) {
-                        return -2;
+                    if (eng.Step() < 0) { return -2; }
+                    if (eng.AvailableAppData() > 0) {
+                        return buf != null ? eng.RecvAppData(buf, offset, max) : eng.RecvAppDataPtr(dstPtr, max);
                     }
-                    avail = eng.AvailableAppData();
-                    if (avail > 0) {
-                        return eng.RecvAppData(buf, offset, max);
-                    }
-                    if (eng.IsClosed()) {
-                        return 0;
-                    }
-                    if (eng.OutNetLength() > 0) {
-                        return -1;
-                    }
-                    iter = iter + 1;
+                    if (eng.IsClosed()) { return 0; }
+                    if (eng.OutNetLength() > 0) { return -1; }
                 } else if (raw == -1) {
                     return -1;
                 } else if (raw == 0) {
@@ -713,94 +656,26 @@ public class TlsStream : IDisposable {
             }
             return -1;
         }
+    }
+
+    // 同步非阻塞读取解密后的字节至调用方字节数组（零协程分配、托管边界安全）。
+    public int TryRecvBytesSync(byte[] buf, int offset, int max) {
+        if (!this.open || this.engine == null || buf == null || max <= 0
+            || !TlsStream.ValidReceiveRange(buf.Length, offset, max)) { return -2; }
+        return this.TryRecvSyncCore(buf, offset, (nint)0, max);
     }
 
     // 同步非阻塞读取解密后的字节至调用方指针（零协程分配、零中转拷贝）。
-    // 返回值：>0 实际读到字节数；0 对端正常关闭；-1 暂无可读密文（EAGAIN）或需异步刷出；-2 出错。
     public int TryRecvPtrSync(nint dstPtr, int max) {
-        if (!this.open || this.engine == null || dstPtr == (nint)0 || max <= 0) {
-            return -2;
-        }
-        lock (this.ioSync) {
-            TlsEngine? eng = this.engine;
-            if (!this.open || eng == null) {
-                return -2;
-            }
-            int step = eng.Step();
-            if (step < 0) {
-                return -2;
-            }
-            int avail = eng.AvailableAppData();
-            if (avail > 0) {
-                return eng.RecvAppDataPtr(dstPtr, max);
-            }
-            if (eng.IsClosed()) {
-                return 0;
-            }
-            if (eng.OutNetLength() > 0) {
-                return -1;
-            }
-            if (this.sock < 0) {
-                return -2;
-            }
-            if (!this.nonBlocking) {
-                Socket.SetNonBlocking(this.sock);
-                this.nonBlocking = true;
-            }
-            int iter = 0;
-            while (iter < 4) {
-                byte[] inBuf = eng.PrepareInNet(32768);
-                int inTail = eng.InNetTail();
-                int inCap = inBuf.Length - inTail;
-                if (inCap <= 0) { return -2; }
-                if (inCap > SCRATCH) { inCap = SCRATCH; }
-                long raw = Socket.ReactorRecvPtr(this.sock, (nint)inBuf + (nint)inTail, (long)inCap, 0);
-                if (raw > 0) {
-                    eng.CommitInNet((int)raw);
-                    step = eng.Step();
-                    if (step < 0) {
-                        return -2;
-                    }
-                    avail = eng.AvailableAppData();
-                    if (avail > 0) {
-                        return eng.RecvAppDataPtr(dstPtr, max);
-                    }
-                    if (eng.IsClosed()) {
-                        return 0;
-                    }
-                    if (eng.OutNetLength() > 0) {
-                        return -1;
-                    }
-                    iter = iter + 1;
-                } else if (raw == -1) {
-                    return -1;
-                } else if (raw == 0) {
-                    return 0;
-                } else {
-                    return -2;
-                }
-            }
-            return -1;
-        }
+        if (!this.open || this.engine == null || dstPtr == (nint)0 || max <= 0) { return -2; }
+        return this.TryRecvSyncCore(null, 0, dstPtr, max);
     }
 
-    // 同步非阻塞加密并直发字节数组切片（零协程分配、零 flushBuffer 拷贝、托管边界安全）。
-    // 返回值语义与 TrySendViewSyncRaw 一致。
-    public long TrySendBytesSyncRaw(byte[] data, int offset, int len) {
-        if (!this.open || this.engine == null) {
-            return -1L;
-        }
-        if (len < 0 || (len > 0 && (data == null || offset < 0 || offset > data.Length || len > data.Length - offset))) {
-            return -1L;
-        }
+    private long TrySendSyncCore(byte[]? data, int offset, nint ptr, int len) {
         lock (this.ioSync) {
             TlsEngine? eng = this.engine;
-            if (!this.open || eng == null) {
-                return -1L;
-            }
-            if (this.flushBusy || this.sock < 0) {
-                return -2L;
-            }
+            if (!this.open || eng == null) { return -1L; }
+            if (this.flushBusy || this.sock < 0) { return -2L; }
             if (!this.nonBlocking) {
                 Socket.SetNonBlocking(this.sock);
                 this.nonBlocking = true;
@@ -809,101 +684,42 @@ public class TlsStream : IDisposable {
                 int remPre = eng.OutNetLength();
                 long rawPre = Socket.ReactorSendPtr(this.sock,
                     (nint)eng.OutNetBuffer() + (nint)eng.OutNetHead(), (long)remPre, 0);
-                if (rawPre > 0) {
-                    eng.DropOutNet((int)rawPre);
-                } else if (rawPre == -1) {
-                    return -2L;
-                } else {
-                    return -1L;
-                }
+                if (rawPre > 0) { eng.DropOutNet((int)rawPre); }
+                else if (rawPre == -1) { return -2L; }
+                else { return -1L; }
             }
-            if (len <= 0) {
-                return 0L;
-            }
+            if (len <= 0 || (data == null && ptr == (nint)0)) { return 0L; }
             int totalPlain = 0;
             while (totalPlain < len) {
                 int chunk = len - totalPlain;
                 if (chunk > 16384) { chunk = 16384; }
-                int r = eng.SendAppData(data, offset + totalPlain, chunk);
-                if (r < 0) {
-                    return -1L;
-                }
+                int r = data != null ? eng.SendAppData(data, offset + totalPlain, chunk) : eng.SendAppData(ptr + (nint)totalPlain, chunk);
+                if (r < 0) { return -1L; }
                 totalPlain = totalPlain + chunk;
                 while (eng.OutNetLength() > 0) {
                     int remNet = eng.OutNetLength();
                     long raw = Socket.ReactorSendPtr(this.sock,
                         (nint)eng.OutNetBuffer() + (nint)eng.OutNetHead(), (long)remNet, 0);
-                    if (raw > 0) {
-                        eng.DropOutNet((int)raw);
-                    } else if (raw == -1) {
-                        return -2L - (long)totalPlain;
-                    } else {
-                        return -1L;
-                    }
+                    if (raw > 0) { eng.DropOutNet((int)raw); }
+                    else if (raw == -1) { return -2L - (long)totalPlain; }
+                    else { return -1L; }
                 }
             }
             return (long)totalPlain;
         }
     }
 
+    // 同步非阻塞加密并直发字节数组切片（零协程分配、零 flushBuffer 拷贝、托管边界安全）。
+    public long TrySendBytesSyncRaw(byte[] data, int offset, int len) {
+        if (!this.open || this.engine == null) { return -1L; }
+        if (len < 0 || (len > 0 && (data == null || offset < 0 || offset > data.Length || len > data.Length - offset))) { return -1L; }
+        return this.TrySendSyncCore(data, offset, (nint)0, len);
+    }
+
     // 同步非阻塞加密并直发 StringView（零协程分配、零 flushBuffer 拷贝）。
-    // 返回值：>=0 全部发送完成的明文字节数；-1 出错；<= -2 表示遇到 EAGAIN 或并发 flush 争用，
-    // 已加密入 outNet 的明文字节数为 (-ret - 2)，调用方需转入 SendViewAsync(view.Slice(sent, ...))。
     public long TrySendViewSyncRaw(StringView view) {
-        if (!this.open || this.engine == null) {
-            return -1L;
-        }
-        lock (this.ioSync) {
-            TlsEngine? eng = this.engine;
-            if (!this.open || eng == null) {
-                return -1L;
-            }
-            if (this.flushBusy || this.sock < 0) {
-                return -2L;
-            }
-            if (!this.nonBlocking) {
-                Socket.SetNonBlocking(this.sock);
-                this.nonBlocking = true;
-            }
-            while (eng.OutNetLength() > 0) {
-                int remPre = eng.OutNetLength();
-                long rawPre = Socket.ReactorSendPtr(this.sock,
-                    (nint)eng.OutNetBuffer() + (nint)eng.OutNetHead(), (long)remPre, 0);
-                if (rawPre > 0) {
-                    eng.DropOutNet((int)rawPre);
-                } else if (rawPre == -1) {
-                    return -2L;
-                } else {
-                    return -1L;
-                }
-            }
-            if (view.ptr == (nint)0 || view.length <= 0) {
-                return 0L;
-            }
-            int totalPlain = 0;
-            while (totalPlain < view.length) {
-                int chunk = view.length - totalPlain;
-                if (chunk > 16384) { chunk = 16384; }
-                int r = eng.SendAppData(view.ptr + (nint)totalPlain, chunk);
-                if (r < 0) {
-                    return -1L;
-                }
-                totalPlain = totalPlain + chunk;
-                while (eng.OutNetLength() > 0) {
-                    int remNet = eng.OutNetLength();
-                    long raw = Socket.ReactorSendPtr(this.sock,
-                        (nint)eng.OutNetBuffer() + (nint)eng.OutNetHead(), (long)remNet, 0);
-                    if (raw > 0) {
-                        eng.DropOutNet((int)raw);
-                    } else if (raw == -1) {
-                        return -2L - (long)totalPlain;
-                    } else {
-                        return -1L;
-                    }
-                }
-            }
-            return (long)totalPlain;
-        }
+        if (!this.open || this.engine == null) { return -1L; }
+        return this.TrySendSyncCore(null, 0, view.ptr, view.length);
     }
 
     // 加密并发送裸指针内存切片。零中间分配、单异步帧直达底层网络发送。成功返回明文字节数，失败返回 -1。
@@ -975,71 +791,7 @@ public class TlsStream : IDisposable {
 
     // 加密并发送 StringView 视图。零中间分配、单异步帧直达底层网络发送。成功返回明文字节数，失败返回 -1。
     public async int SendViewAsync(StringView view) {
-        nint ptr = view.ptr;
-        int len = view.length;
-        if (len < 0) { return -1; }
-        AsyncGate? waiter = null;
-        lock (this.ioSync) {
-            TlsEngine? eng = this.engine;
-            if (!this.open || eng == null) { return -1; }
-            if (len > 0 && ptr != (nint)0) {
-                int r = eng.SendAppData(ptr, len);
-                if (r < 0) { return -1; }
-            } else if (eng.OutNetLength() <= 0) {
-                return 0;
-            }
-            if (!this.flushBusy) {
-                this.flushBusy = true;
-            } else {
-                AsyncGate w = new AsyncGate();
-                waiter = w;
-                this.flushWaiters.Enqueue(w);
-            }
-        }
-        if (waiter != null) {
-            await waiter.Wait();
-            waiter.Close();
-        }
-        try {
-            while (true) {
-                int toSend = 0;
-                byte[]? output = null;
-                lock (this.ioSync) {
-                    TlsEngine? eng = this.engine;
-                    if (!this.open || eng == null) { return -1; }
-                    toSend = eng.OutNetLength();
-                    if (toSend == 0) { return len; }
-                    byte[]? fb = this.flushBuffer;
-                    if (fb == null || fb.Length < toSend) {
-                        fb = new byte[toSend];
-                        this.flushBuffer = fb;
-                    }
-                    output = fb;
-                    Buffer.BlockCopy(eng.OutNetBuffer(), eng.OutNetHead(), fb, 0, toSend);
-                    eng.DropOutNet(toSend);
-                }
-                if (output == null) { return -1; }
-                int sentTotal = 0;
-                while (sentTotal < toSend) {
-                    int n = Norm((int)Socket.ReactorSendPtr(this.sock,
-                        (nint)output + (nint)sentTotal, (long)(toSend - sentTotal), 0));
-                    if (n > 0) {
-                        sentTotal = sentTotal + n;
-                    } else if (n == -1) {
-                        await Socket.WriteReady(this.sock);
-                    } else {
-                        this.Close();
-                        return -1;
-                    }
-                }
-            }
-        } catch (Exception e) {
-            this.Close();
-            return -1;
-        } finally {
-            this.ReleaseFlush();
-        }
-        return -1;
+        return await this.SendPtrAsync(view.ptr, view.length);
     }
 
     // 发送整个字符串（其 .Length 个字节）。

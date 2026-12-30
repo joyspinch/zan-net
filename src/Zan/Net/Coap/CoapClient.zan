@@ -1,7 +1,6 @@
 using System;
 using Zan.Net;
 using Zan.Net.Sockets;
-using System.Threading;
 
 namespace Zan.Net.Coap;
 

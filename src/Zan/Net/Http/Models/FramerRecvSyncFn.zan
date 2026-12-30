@@ -1,0 +1,4 @@
+
+namespace Zan.Net.Http;
+
+public delegate int FramerRecvSyncFn(nint dstPtr, int cap);

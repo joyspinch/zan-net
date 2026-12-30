@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using Zan.Net.Http;
-using Zan.Net.Sockets;
 using Zan.Security.Cryptography;
 
 namespace Zan.Net.WebSocket;

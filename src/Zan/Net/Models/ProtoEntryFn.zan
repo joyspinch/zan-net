@@ -1,0 +1,4 @@
+
+namespace Zan.Net;
+
+public async delegate void ProtoEntryFn(Worker w, nint sock);
