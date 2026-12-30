@@ -406,6 +406,16 @@ public partial class Worker {
         }
     }
 
+    // 原子申请一条连接名额；超出 maxConnections 时回退并返回 false。
+    public bool TryReserveConn() {
+        long live = this.connectionCount.Increment();
+        if (this.maxConnections <= 0 || live <= (long)this.maxConnections) {
+            return true;
+        }
+        long _back = this.connectionCount.Decrement();
+        return false;
+    }
+
     // 连接计数 +1（包装一层以便集中丢弃原子自增的返回值）。
     public void AddConn() { long _n = this.connectionCount.Increment(); }
     // 连接计数 -1。
@@ -742,10 +752,11 @@ public partial class Worker {
         int i = 0;
         for (; i < workers.Count; i = i + 1) {
             if (workers[i].protocol != "udp") {
-                TcpClient ch = await TcpClient.ConnectAsync("127.0.0.1", ControlPort());
+                TcpClient? ch = await TcpClient.ConnectAsync("127.0.0.1", ControlPort());
                 if (ch == null || !ch.IsConnected()) {
                     Console.WriteLine("[Worker] channel connect failed; exiting");
                     Environment.Exit(1);
+                    return;
                 }
                 int _c = await ch.SendAsync("CHAN " + Convert.ToString(ProcessHost.Pid())
                     + " " + Convert.ToString(i) + "\n");
@@ -934,11 +945,10 @@ public partial class Worker {
             this.lastDispatchTask = Task.Spawn(this.RunRaw(clientSock));
             return;
         }
-        if (this.connectionCount.Load() >= (long)this.maxConnections) {
+        if (!this.TryReserveConn()) {
             Socket.Close(clientSock);
             return;
         }
-        this.AddConn();
         if (this.protocol == "http") {
             // ws 分片未装（WorkerWs.Install() 没调）时槽为空，升级请求
             // 由明文 HTTP 路径应答——RunAll 会为此打告警。
@@ -1008,7 +1018,7 @@ public partial class Worker {
 
     public long CallbackFailureCount() { return this.callbackFailures.Load(); }
 
-    internal void NoteCallbackFailure(string operation, Exception failure = null) {
+    public void NoteCallbackFailure(string operation, Exception failure = null) {
         long count = this.callbackFailures.Increment();
         if (count > 4 && (count & (count - 1L)) != 0L) { return; }
         try {
