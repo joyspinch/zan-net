@@ -1,0 +1,25 @@
+using Zan.Net.Http;
+
+namespace Zan.Net;
+
+// HTTP 协议分片：通过 Worker.httpEntry 静态槽按需接入。
+// 仅当调用 WorkerHttp.Install() 时才将 HttpServer/HttpFramer/HTTP2 编入构建，
+// 纯 TCP/UDP/自定义协议服务零静态引用 HTTP 实现。
+public class WorkerHttp {
+    public static void Install() {
+        Worker.httpEntry = WorkerHttp.HandleHttp;
+    }
+
+    public static void Uninstall() {
+        Worker.httpEntry = null;
+    }
+
+    public static async void HandleHttp(Worker w, nint clientSock) {
+        try {
+            await HttpServer.ServeConnection(clientSock, w.RequestHandler(),
+                w.maxHeaderBytes, w.maxRequestBytes, w.requestTimeout);
+        } finally {
+            w.DropConn();
+        }
+    }
+}

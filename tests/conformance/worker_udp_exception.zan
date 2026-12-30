@@ -37,7 +37,11 @@ class Program {
             }
             await Worker.RunAllLoopsOnSockets(sockets);
             Socket.SetNonBlocking(client);
-            string reply = Socket.RecvFrom(client, 64);
+            string reply = "";
+            for (int wait = 0; wait < 50 && reply.Length == 0; wait = wait + 1) {
+                reply = Socket.RecvFrom(client, 64);
+                if (reply.Length == 0) { await Task.Delay(5); }
+            }
             if (packets != 4 || server.CallbackFailureCount() != 3 || reply != "42" || Worker.TotalSent() != 1) {
                 throw new Exception("UDP loop lost a packet or replied to an invalid input");
             }

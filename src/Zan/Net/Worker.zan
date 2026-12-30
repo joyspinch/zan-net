@@ -910,10 +910,11 @@ public partial class Worker {
         return s;
     }
 
-    // WorkerWs/WorkerSse/WorkerMqtt），经 Install() 回填到这三个静态槽；
+    // WorkerHttp/WorkerWs/WorkerSse/WorkerMqtt 经 Install() 回填到静态槽；
     // 分片文件声明的类型名不被拼写就不进编译图（见 ProtoEntryFn 注释）。
-    // 专用协议在 RunAll 经 CheckProtoEntries 前置报错；http 端口只在
-    // HasWsHandlers() 且槽非空时才走升级路径。
+    // 专用协议在 RunAll 经 CheckProtoEntries 前置报错；http 端口在
+    // HasWsHandlers() 且 wsEntry 非空时走升级路径，否则走 httpEntry。
+    public static ProtoEntryFn? httpEntry;
     public static ProtoEntryFn? wsEntry;
     public static ProtoEntryFn? sseEntry;
     public static ProtoEntryFn? mqttEntry;
@@ -955,7 +956,7 @@ public partial class Worker {
             if (this.HasWsHandlers() && Worker.wsEntry != null) {
                 this.lastDispatchTask = Task.Spawn(this.RunProto(Worker.wsEntry, clientSock));
             } else {
-                this.lastDispatchTask = Task.Spawn(HandleHttp(clientSock));
+                this.lastDispatchTask = Task.Spawn(this.RunProto(Worker.httpEntry, clientSock));
             }
         } else if (this.protocol == "websocket" || this.protocol == "ws") {
             this.lastDispatchTask = Task.Spawn(this.RunProto(Worker.wsEntry, clientSock));
@@ -982,14 +983,15 @@ public partial class Worker {
         catch { this.NoteCallbackFailure("protocol"); }
     }
 
-    // RunAll 前的协议分片检查：专用协议（websocket/sse/mqtt）的入口槽为
-    // 空说明对应分片没装（WorkerWs/WorkerSse/WorkerMqtt.Install()），
+    // RunAll 前的协议分片检查：专用协议（http/websocket/sse/mqtt）的入口槽为
+    // 空说明对应分片没装（WorkerHttp/WorkerWs/WorkerSse/WorkerMqtt.Install()），
     // 直接报错退出——比第一个连接进来时静默断开可诊断得多。http 端口
-    // 设了 ws 回调但没装分片只告警：明文 HTTP 语义不受影响。这里只读
-    // 槽字段，不拼分片类型名（拼了会把分片拉回编译图，槽就白拆了）。
+    // 若使用 onRawConnection（如 WebApp）或已装 WorkerWs 且有 WS 回调则无需
+    // WorkerHttp；设了 ws 回调但没装 WorkerWs 仅告警。这里只读槽字段，不拼分片类型名。
     private static void CheckProtoEntries() {
         for (int i = 0; i < workers.Count; i = i + 1) {
             Worker wk = workers[i];
+            if (wk.onRawConnection != null) { continue; }
             if (wk.protocol == "websocket" || wk.protocol == "ws") {
                 if (Worker.wsEntry == null) {
                     Console.WriteLine("[worker] protocol 'websocket' needs WorkerWs.Install() -- the ws codec compiles in only when installed");
@@ -1005,9 +1007,17 @@ public partial class Worker {
                     Console.WriteLine("[worker] protocol 'mqtt' needs WorkerMqtt.Install() -- the MQTT broker compiles in only when installed");
                     Environment.Exit(1);
                 }
-            } else if (wk.protocol == "http" && wk.HasWsHandlers()
-                && Worker.wsEntry == null) {
-                Console.WriteLine("[worker] http port has ws callbacks but WorkerWs.Install() was not called; upgrade requests will be answered as plain HTTP");
+            } else if (wk.protocol == "http") {
+                if (wk.HasWsHandlers() && Worker.wsEntry != null) {
+                    continue;
+                }
+                if (Worker.httpEntry == null) {
+                    Console.WriteLine("[worker] protocol 'http' needs WorkerHttp.Install() -- the HTTP server compiles in only when installed");
+                    Environment.Exit(1);
+                }
+                if (wk.HasWsHandlers() && Worker.wsEntry == null) {
+                    Console.WriteLine("[worker] http port has ws callbacks but WorkerWs.Install() was not called; upgrade requests will be answered as plain HTTP");
+                }
             }
         }
     }
@@ -1086,7 +1096,7 @@ public partial class Worker {
                     } else {
                         response = data;  // default: echo
                     }
-                    if (response.Length > 0) {
+                    if (response.Length > 0 && !conn.IsClosed()) {
                         int _n = await client.SendAsync(response);
                         BumpSent();
                     }
@@ -1102,19 +1112,6 @@ public partial class Worker {
                 catch (Exception failure) { this.NoteCallbackFailure("onClose", failure); }
                 catch { this.NoteCallbackFailure("onClose"); }
             }
-        }
-    }
-
-    // ---- http ----
-
-    // Worker path and a bare HttpServer cannot drift apart. DropConn 在
-    // finally 中：ServeConnection 抛出时计数同样必须归还。
-    private async void HandleHttp(nint clientSock) {
-        try {
-            await HttpServer.ServeConnection(clientSock, this.RequestHandler(),
-                this.maxHeaderBytes, this.maxRequestBytes, this.requestTimeout);
-        } finally {
-            this.DropConn();
         }
     }
 
