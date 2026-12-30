@@ -59,16 +59,18 @@ public class Program {
     static void TestDnsPacket() {
         byte[] q = DnsPacket.BuildQuery("api.prod.example.com", DnsRecordType.A, 0xBEEF, 4096);
         Check(q != null && q.Length > 12, "dns query len");
-        DnsPacket qp = DnsPacket.Parse(q, q.Length);
-        Check(qp != null && qp.transactionId == 0xBEEF && qp.ednsPayloadSize == 4096, "dns query parse");
+        DnsPacket? qp = DnsPacket.Parse(q, q.Length);
+        if (qp == null) { throw new Exception("dns query parse null"); }
+        Check(qp.transactionId == 0xBEEF && qp.ednsPayloadSize == 4096, "dns query parse");
         Check(qp.questions.Count == 1 && qp.questions[0].name == "api.prod.example.com", "dns qname");
 
         List<string> ips = new List<string>();
         ips.Add("10.20.30.40");
         ips.Add("192.168.1.254");
         byte[] mr = DnsPacket.BuildMockResponse(0x1234, "www.zan-lang.org", DnsRecordType.A, ips, 600);
-        DnsPacket mp = DnsPacket.Parse(mr, mr.Length);
-        Check(mp != null && mp.isResponse && mp.answers.Count == 2, "dns mock resp");
+        DnsPacket? mp = DnsPacket.Parse(mr, mr.Length);
+        if (mp == null) { throw new Exception("dns mock resp null"); }
+        Check(mp.isResponse && mp.answers.Count == 2, "dns mock resp");
         Check(mp.answers[0].name == "www.zan-lang.org" && mp.answers[0].value == "10.20.30.40", "dns ans0");
         Check(mp.answers[1].value == "192.168.1.254" && mp.answers[1].ttl == 600, "dns ans1");
 
@@ -96,8 +98,9 @@ public class Program {
             "i: call-999@pc33\r\n" +
             "l: 5\r\n\r\n" +
             "helloEXTRA";
-        SipMessage m = SipMessage.Parse(wire);
+        SipMessage? m = SipMessage.Parse(wire);
         Check(m != null && m.GetIsRequest() && m.GetMethod() == "INVITE", "sip req");
+        if (m == null) { return; }
         Check(m.Header("Via") == "SIP/2.0/UDP pc33.atlanta.example.com;branch=z9hG4bK776", "sip compact via");
         Check(m.Header("Call-ID") == "call-999@pc33", "sip compact call-id");
         Check(SipMessage.ExtractTag(m.Header("From")) == "19283", "sip tag");
@@ -112,7 +115,7 @@ public class Program {
         Check(m.Header("X-Inject") == "first", "sip crlf sanitized");
 
         string serialized = m.Serialize();
-        SipMessage m2 = SipMessage.Parse(serialized);
+        SipMessage? m2 = SipMessage.Parse(serialized);
         Check(m2 != null && m2.GetUri() == "sip:bob@biloxi.example.com" && m2.GetBody() == "hello", "sip roundtrip");
 
         SipMessage resp = SipMessage.Response(200, "OK");

@@ -43,7 +43,7 @@ class Prog {
 
         // 4. 测试 HttpClient 请求自动注入当前链路 traceparent 头部
         HttpClient client = new HttpClient("127.0.0.1", 8080);
-        string req = client.BuildRequest("GET", "/api/order", "", false);
+        string req = client.BuildRequestHead("GET", "/api/order", 0, false);
         string expectedHeader = "traceparent: " + inbound.ToTraceParent();
         Console.WriteLine("http-has-traceparent: " + Convert.ToString(req.Contains(expectedHeader) ? 1 : 0));
 
@@ -52,7 +52,7 @@ class Prog {
         // 5. 显式设置 TraceParent
         HttpClient clientExplicit = new HttpClient("127.0.0.1", 8080);
         clientExplicit.SetTraceParent("00-11112222333344445555666677778888-aaaabbbbccccdddd-01");
-        string reqExplicit = clientExplicit.BuildRequest("POST", "/test", "data", false);
+        string reqExplicit = clientExplicit.BuildRequestHead("POST", "/test", 4, false);
         Console.WriteLine("explicit-tp-match: " + Convert.ToString(reqExplicit.Contains("traceparent: 00-11112222333344445555666677778888-aaaabbbbccccdddd-01") ? 1 : 0));
 
         Console.WriteLine("tracing-all-tests-passed: 1");

@@ -138,8 +138,8 @@ class OptWave16Enterprise {
         rows.Add(r2);
         string csvText = Csv.Serialize(rows);
         CsvTable parsed = Csv.Parse(csvText);
-        Check("csv_rows", parsed.header.Count == 3 && parsed.rows.Count == 1 && parsed.rows[0].Count == 3);
-        Check("csv_quote_nl", parsed.rows[0][1] == "say \"hi\", ok\nline2");
+        Check("csv_rows", parsed.Header().Count == 3 && parsed.Rows().Count == 1 && parsed.Rows()[0].Count == 3);
+        Check("csv_quote_nl", parsed.Rows()[0][1] == "say \"hi\", ok\nline2");
 
         // 4. TomlParser: sections, array-of-tables, inline table, numeric underscores, escapes
         string toml = "# comment\ntitle = \"wave\\t16\"\ncount = 1_000_000\ninline = { a = 1, b = \"two\" }\n[[items]]\nname = \"alpha\"\n[[items]]\nname = \"beta\"\n";

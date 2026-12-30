@@ -4,7 +4,7 @@ using System.IO;
 using Zan.IO.Compression;
 using Zan.Data;
 using Zan.DataFrame;
-using Zan.Data.ZanDb;
+using Zan.Cube;
 using Zan.Net.Http;
 using Zan.Net.Mqtt;
 using System.Numerics;
@@ -296,16 +296,16 @@ class OptWave22AlgoDsTest {
         for (int i = 0; i < src.count; i = i + 1) {
             src.samples[i] = Math.Sin((double)i * 0.05);
         }
-        AudioBuffer shifted = PitchShift.Shift(src, 4.0);
-        if (shifted.frames != 4096 || shifted.channels != 2) { return false; }
+        AudioBuffer? shifted = PitchShift.Shift(src, 4.0);
+        if (shifted == null || shifted.frames != 4096 || shifted.channels != 2) { return false; }
         double peak = shifted.Peak();
         if (peak <= 0.1 || peak > 3.0) { return false; }
 
-        AudioBuffer resampled = PitchShift.Resample(src, 2.0);
-        if (resampled.frames != 2048 || resampled.channels != 2) { return false; }
+        AudioBuffer? resampled = PitchShift.Resample(src, 2.0);
+        if (resampled == null || resampled.frames != 2048 || resampled.channels != 2) { return false; }
 
-        AudioBuffer conv = PitchShift.ConvertSampleRate(src, 22050);
-        if (conv.sampleRate != 22050 || conv.frames != 2048) { return false; }
+        AudioBuffer? conv = PitchShift.ConvertSampleRate(src, 22050);
+        if (conv == null || conv.sampleRate != 22050 || conv.frames != 2048) { return false; }
         return true;
     }
 

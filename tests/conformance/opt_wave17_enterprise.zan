@@ -175,7 +175,7 @@ class Program {
 
     static void TestSshKafkaXlsxPg() {
         // SSH PacketLayer 加密往返 + 缓存 GCM ctx
-        BlockingQueue<byte[]> q = new BlockingQueue<byte[]>();
+        BlockingQueue<SshPipeChunk> q = new BlockingQueue<SshPipeChunk>();
         SshMemoryPipe pipe = new SshMemoryPipe(q, q);
         SshPacketLayer pkt = new SshPacketLayer(pipe);
         byte[] key = new byte[32];
