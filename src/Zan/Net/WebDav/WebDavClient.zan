@@ -90,13 +90,13 @@ public class WebDavClient : IDisposable {
             else if (c == 39) { esc = "&apos;"; }
             if (esc != null) {
                 if (result == null) { result = new StringBuilder(); }
-                if (i > last) { result.Append(text.Substring(last, i - last)); }
+                if (i > last) { result.Append(new StringView((nint)text + (nint)last, i - last)); }
                 result.Append(esc);
                 last = i + 1;
             }
         }
         if (result == null) { return text; }
-        if (last < len) { result.Append(text.Substring(last, len - last)); }
+        if (last < len) { result.Append(new StringView((nint)text + (nint)last, len - last)); }
         return result.ToString();
     }
 
@@ -110,7 +110,7 @@ public class WebDavClient : IDisposable {
         int last = 0;
         while (i < len) {
             if ((text[i] & 255) == 38) {  // '&'
-                if (i > last) { result.Append(text.Substring(last, i - last)); }
+                if (i > last) { result.Append(new StringView((nint)text + (nint)last, i - last)); }
                 int semi = text.IndexOf(";", i + 1);
                 if (semi > i) {
                     string entity = text.Substring(i, semi - i + 1);
@@ -129,7 +129,7 @@ public class WebDavClient : IDisposable {
                 i = i + 1;
             }
         }
-        if (last < len) { result.Append(text.Substring(last, len - last)); }
+        if (last < len) { result.Append(new StringView((nint)text + (nint)last, len - last)); }
         return result.ToString();
     }
 

@@ -38,7 +38,7 @@ public class SseConnection : IDisposable {
         for (int i = 0; i <= data.Length; i = i + 1) {
             if (i == data.Length || (data[i] & 255) == 10) {
                 sb.Append("data: ");
-                sb.Append(data.Substring(start, i - start));
+                sb.Append(new StringView((nint)data + (nint)start, i - start));
                 sb.Append("\n");
                 start = i + 1;
             }

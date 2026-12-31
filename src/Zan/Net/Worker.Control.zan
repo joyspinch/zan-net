@@ -372,7 +372,7 @@ public partial class Worker {
             if (chunk.Length == 0) { conn.Close(); return; }
             int nl = IndexOfByte(chunk, 10);
             if (nl >= 0) {
-                if (nl > 0) { lineBuf.Append(chunk.Substring(0, nl)); }
+                if (nl > 0) { lineBuf.Append(new StringView((nint)chunk, nl)); }
                 line = lineBuf.ToString();
                 break;
             }

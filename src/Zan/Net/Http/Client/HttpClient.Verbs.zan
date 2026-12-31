@@ -600,7 +600,7 @@ public partial class HttpClient {
             int ch = s[i] & 255;
             if (ch == 10 || ch == 13 || ch == 9 || ch == 32) {
                 if (wordStart >= 0) {
-                    sb.Append(s.Substring(wordStart, i - wordStart));
+                    sb.Append(new StringView((nint)s + (nint)wordStart, i - wordStart));
                     wordStart = -1;
                 }
                 sp = true;
@@ -616,7 +616,7 @@ public partial class HttpClient {
         if (wordStart >= 0 && sb.Length < 300) {
             int take = len - wordStart;
             if (sb.Length + take > 300) { take = 300 - sb.Length; }
-            sb.Append(s.Substring(wordStart, take));
+            sb.Append(new StringView((nint)s + (nint)wordStart, take));
         }
         return sb.ToString();
     }

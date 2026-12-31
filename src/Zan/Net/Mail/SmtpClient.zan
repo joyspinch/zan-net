@@ -549,12 +549,12 @@ public class SmtpClient : IDisposable {
         int start = 0;
         int n = b64.Length;
         while (n - start > 76) {
-            sb.Append(b64.Substring(start, 76));
+            sb.Append(new StringView((nint)b64 + (nint)start, 76));
             sb.Append("\r\n");
             start = start + 76;
         }
         if (n > start) {
-            sb.Append(b64.Substring(start, n - start));
+            sb.Append(new StringView((nint)b64 + (nint)start, n - start));
             sb.Append("\r\n");
         }
     }

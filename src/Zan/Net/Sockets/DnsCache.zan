@@ -125,11 +125,22 @@ public class DnsCache {
                 break;
             }
         }
-        // 所有记录 TTL 相同，列表顺序即到期顺序：从头部驱逐已过期或超容条目。
-        while (items.Count > 0) {
-            DnsCacheEntry head = items[0];
-            if (head.expiryMs > now && items.Count < DnsCache.MaxEntriesPerShard) { break; }
-            items.RemoveAt(0);
+        // 所有记录 TTL 相同，列表顺序即到期顺序：单遍扫描后批量移除已过期或超容头部条目。
+        int drop = 0;
+        int curCount = items.Count;
+        while (drop < curCount) {
+            DnsCacheEntry head = items[drop];
+            if (head.expiryMs > now && (curCount - drop) < DnsCache.MaxEntriesPerShard) { break; }
+            drop = drop + 1;
+        }
+        if (drop > 0) {
+            int remain = curCount - drop;
+            for (int i = 0; i < remain; i = i + 1) {
+                items[i] = items[i + drop];
+            }
+            for (int i = curCount - 1; i >= remain; i = i - 1) {
+                items.RemoveAt(i);
+            }
         }
         entry.expiryMs = now + DefaultTtlMs;
         items.Add(entry);
