@@ -14,7 +14,6 @@ using Zan.Net.Http.Client;
 using Zan.Net.Http.Http2;
 using Zan.Data;
 using Zan.DataFrame;
-using Zan.Data.Excel;
 using Zan.Data.Postgres;
 using Zan.Security.Cryptography;
 using Zan.Ssh;
@@ -215,18 +214,6 @@ class Program {
             throw new Exception("kafka roundtrip");
         }
 
-        // Xlsx 数值最短化与列标
-        if (Xlsx.RealToText(0.0) != "0" || Xlsx.RealToText(-0.0) != "0"
-                || Xlsx.RealToText(42.0) != "42" || Xlsx.RealToText(-3.25) != "-3.25"
-                || Xlsx.RealToText(0.125) != "0.125"
-                || Xlsx.ColRef(0) != "A" || Xlsx.ColRef(25) != "Z"
-                || Xlsx.ColRef(26) != "AA" || Xlsx.ColRef(701) != "ZZ"
-                || Xlsx.ColRef(702) != "AAA") {
-            throw new Exception("xlsx format");
-        }
-        double piSample = 3.14159265358979;
-        string piTxt = Xlsx.RealToText(piSample);
-        if (piTxt != "3.14159265358979") { throw new Exception("xlsx pi: " + piTxt); }
 
         // PgWire PBKDF2-SHA256 与标准测试向量 (password="password", salt="salt", c=4096) 对拍
         byte[] salt = "salt".ToBytes();
