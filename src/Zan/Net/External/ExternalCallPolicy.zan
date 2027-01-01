@@ -229,7 +229,11 @@ public class ExternalCallPolicy {
     public string FakeIpHttpsHost() { return this.fakeIpHttpsHost; }
 
     public bool AllowsFakeIp(string host, int port, bool verifiedHttps) {
-        if (!verifiedHttps || port != 443 || !this.allowFakeIp || !ExternalTarget.IsMappedDnsHost(host)) {
+        if (!this.allowFakeIp || !ExternalTarget.IsMappedDnsHost(host)) {
+            return false;
+        }
+        bool portOk = (verifiedHttps && port == 443) || (!verifiedHttps && port == 80 && this.allowHttp);
+        if (!portOk) {
             return false;
         }
         return this.fakeIpHttpsHost == "" || this.fakeIpHttpsHost == host.ToLower();

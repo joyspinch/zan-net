@@ -55,7 +55,7 @@ public class TcpClient : IDisposable {
     }
 
     internal static bool IsFakeIpMapping(string host, int port, int family, byte[] rec) {
-        return port == 443 && family == 2 && rec[4] == 198
+        return (port == 443 || port == 80) && family == 2 && rec[4] == 198
             && (rec[5] == 18 || rec[5] == 19) && !Socket.IsNumericHost(host);
     }
 

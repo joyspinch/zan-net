@@ -11,8 +11,9 @@ public class HttpConnector {
         // 未绑定策略的旧客户端保留原有本地连接行为，映射仍受 HTTPS 策略控制。
         bool loopback = policy == null || policy.AllowsLoopback();
         bool local = policy == null || policy.AllowsPrivate();
-        bool mapped = verifiedHttps && (policy == null ? ExternalCallPolicy.Default() : policy)
-            .AllowsFakeIp(host, port, verifiedHttps);
+        bool mapped = policy == null
+            ? ((port == 80 || (verifiedHttps && port == 443)) && ExternalTarget.IsMappedDnsHost(host))
+            : policy.AllowsFakeIp(host, port, verifiedHttps);
         return await TcpClient.ConnectAsync(host, port, timeoutMs, loopback, local, mapped);
     }
 }
