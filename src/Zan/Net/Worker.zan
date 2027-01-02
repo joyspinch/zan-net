@@ -298,6 +298,9 @@ public partial class Worker {
     }
 
     public static void SetControlPort(int port) {
+        if (port < 1 || port > 65535) {
+            throw new ArgumentException("control port must be in 1..65535");
+        }
         controlPort = port;
         ctlPortFixed = true;
     }

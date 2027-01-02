@@ -19,16 +19,19 @@ public partial class Worker {
     private static int ctlCmdMs = 10000;
     private static string lastCtlErr = "";
 
-    // 控制端口取值顺序：显式指定 > 环境变量 ZAN_CTL_PORT > 首 Worker 端口+10000（无 Worker 时 19999）。
+    // 显式指定 > 环境变量 ZAN_CTL_PORT > 首 Worker 端口偏移（无 Worker 时 19999）。
+    // 高端口向下偏移，避免套接字截断到 16 位后实际监听端口与记录不一致。
     private static int ControlPort() {
         if (controlPort > 0) { return controlPort; }
         string env = ProcessHost.Env("ZAN_CTL_PORT");
         if (env != "") {
-            controlPort = Convert.ToInt32(env);
-            ctlPortFixed = true;
+            SetControlPort(Convert.ToInt32(env));
             return controlPort;
         }
-        if (workers.Count > 0) { return workers[0].port + 10000; }
+        if (workers.Count > 0) {
+            int port = workers[0].port;
+            return port <= 55535 ? port + 10000 : port - 10000;
+        }
         return 19999;
     }
 
@@ -200,22 +203,30 @@ public partial class Worker {
     }
 
     private static nint MoveOffControlPort(int want, string wantErr) {
-        int probe = want + 1;
-        while (probe <= want + 64) {
+        nint s = TryAlternateControlPort(want);
+        if (s >= 0) {
+            Console.WriteLine("[Worker] control port "
+                + Convert.ToString(want) + " is taken (" + wantErr
+                + "); using " + Convert.ToString(controlPort) + " instead");
+            return s;
+        }
+        Console.WriteLine("[Worker] FATAL: no free control port after "
+            + Convert.ToString(want) + " and 64 alternatives"
+            + " (" + lastCtlErr + "); name one with --ctl-port N");
+        Environment.Exit(1);
+        return -1;
+    }
+
+    private static nint TryAlternateControlPort(int want) {
+        int step = want <= 65535 - 64 ? 1 : -1;
+        for (int i = 1; i <= 64; i++) {
+            int probe = want + step * i;
             nint s = BindCtl(probe, false);
             if (s >= 0) {
                 controlPort = probe;
-                Console.WriteLine("[Worker] control port "
-                    + Convert.ToString(want) + " is taken (" + wantErr
-                    + "); using " + Convert.ToString(probe) + " instead");
                 return s;
             }
-            probe = probe + 1;
         }
-        Console.WriteLine("[Worker] FATAL: no free control port in "
-            + Convert.ToString(want) + "-" + Convert.ToString(want + 64)
-            + " (" + lastCtlErr + "); name one with --ctl-port N");
-        Environment.Exit(1);
         return -1;
     }
 
@@ -341,13 +352,7 @@ public partial class Worker {
             ctlSock = BindCtl(ControlPort(), true);
         }
         if (ctlSock < 0 && !ctlPortFixed) {
-            int want = ControlPort();
-            int probe = want + 1;
-            while (probe <= want + 64 && ctlSock < 0) {
-                ctlSock = BindCtl(probe, false);
-                if (ctlSock >= 0) { controlPort = probe; }
-                probe = probe + 1;
-            }
+            ctlSock = TryAlternateControlPort(ControlPort());
         }
         if (ctlSock < 0) { return; }
         RecordControlPort();

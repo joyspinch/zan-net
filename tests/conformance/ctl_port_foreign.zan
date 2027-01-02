@@ -13,20 +13,23 @@ using Zan.Net.Sockets;
 class Program {
     static int BASE = 29731;
     static nint listener = -1;
-    static bool served = false;
+    // 探测只建立一条连接。等待它完成再读结果，避免遗留 accept 任务。
+    static async Task<bool> ForeignServer() {
+        nint c = await Socket.AcceptAsync(listener);
+        if (c < 0) { return false; }
+        Socket.SendString(c, "HELLO\n");
+        Socket.Close(c);
+        return true;
+    }
 
-    // 外来服务：接了连接就回一句不是 PONG 的话。
-    static async void ForeignServer() {
-        while (true) {
-            nint c = await Socket.AcceptAsync(listener);
-            if (c < 0) { return; }
-            Socket.SendString(c, "HELLO\n");
-            served = true;
-            Socket.Close(c);
-        }
+    static bool Rejected(int port) {
+        try { Worker.SetControlPort(port); }
+        catch (ArgumentException ex) { return true; }
+        return false;
     }
 
     static async int Run() {
+        if (!Rejected(0) || !Rejected(65536)) { return 1; }
         Socket.Initialize();
 
         int port = 0;
@@ -52,8 +55,10 @@ class Program {
 
         // listen 且应答非 PONG ⇒ 外来占用（2）
         Socket.Listen(listener, 8);
-        Task.Spawn(Program.ForeignServer());
+        Socket.SetNonBlocking(listener);
+        Task<bool> serving = Program.ForeignServer();
         int foreign = await Worker.ProbeControlPortStatus();
+        bool served = await serving;
         Console.WriteLine("foreign=" + Convert.ToString(foreign));
         // served=1 证明探测真的连上了外来监听并拿到了它的应答——
         // 否则 foreign=2 可能只是超时走空应答分支，这条用例就空转了。
