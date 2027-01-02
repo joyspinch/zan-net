@@ -1,0 +1,84 @@
+#if WASM32
+using System;
+using System.Collections.Generic;
+using System.Threading;
+using Zan.Net.Http;
+
+namespace Zan.Net.Http.Client;
+
+// WASM32 宿主传输桥：让 HttpClient 在浏览器/小程序环境下走统一的 SendAsync/GetAsync/PostJsonAsync 入口。
+public partial class HttpClient {
+    private static int wasmNextReqId = 1;
+    private static Dictionary<int, TaskCompletionSource<HttpResponse>> wasmPending =
+        new Dictionary<int, TaskCompletionSource<HttpResponse>>();
+
+    /// 宿主传输钩子：(reqId, method, url, headers, body, timeoutMs, onDone(status, body))。
+    public static Action<int, string, string, string, string, int, Action<int, string>>? WasmTransport;
+
+    public static void DispatchWasmResponse(int reqId, int status, string body) {
+        if (HttpClient.wasmPending.ContainsKey(reqId)) {
+            TaskCompletionSource<HttpResponse> tcs = HttpClient.wasmPending[reqId];
+            HttpClient.wasmPending.Remove(reqId);
+            HttpResponse resp = new HttpResponse();
+            resp.statusCode = status;
+            resp.statusText = status >= 200 && status < 300 ? "OK" : "";
+            resp.body = body != null ? body : "";
+            tcs.TrySetResult(resp);
+        }
+    }
+
+    private string BuildWasmUrl(string path) {
+        string p = path != null ? path : "/";
+        if (p.StartsWith("http://") || p.StartsWith("https://")) {
+            return p;
+        }
+        if (p.Length == 0 || p[0] != '/') {
+            p = "/" + p;
+        }
+        string scheme = this.useTls ? "https://" : "http://";
+        bool defaultPort = (!this.useTls && this.port == 80) || (this.useTls && this.port == 443);
+        string portPart = defaultPort ? "" : (":" + this.port.ToString());
+        return scheme + this.host + portPart + p;
+    }
+
+    private string BuildWasmHeaders(bool json) {
+        StringBuilder sb = new StringBuilder();
+        bool hasCt = false;
+        for (int i = 0; i < this.defaultHeaders.Count; i = i + 1) {
+            string h = this.defaultHeaders[i];
+            if (h.Length > 12 && h[12] == 58 && HttpClient.AsciiNameEquals(h, "Content-Type", 12)) {
+                hasCt = true;
+            }
+            if (sb.Length > 0) { sb.Append("\n"); }
+            sb.Append(h);
+        }
+        if (json && !hasCt) {
+            if (sb.Length > 0) { sb.Append("\n"); }
+            sb.Append("Content-Type: application/json");
+        }
+        return sb.ToString();
+    }
+
+    private async HttpResponse SendWasmAsync(string method, string path, string body, bool json) {
+        Action<int, string, string, string, string, int, Action<int, string>>? transport = HttpClient.WasmTransport;
+        if (transport == null) {
+            HttpResponse missing = new HttpResponse();
+            missing.statusCode = 0;
+            missing.body = "";
+            return missing;
+        }
+        int id = HttpClient.wasmNextReqId;
+        HttpClient.wasmNextReqId = id + 1;
+        TaskCompletionSource<HttpResponse> tcs = new TaskCompletionSource<HttpResponse>();
+        HttpClient.wasmPending[id] = tcs;
+        string url = this.BuildWasmUrl(path);
+        string hdrs = this.BuildWasmHeaders(json);
+        string verb = method != null && method.Length > 0 ? method : "GET";
+        string payload = body != null ? body : "";
+        transport(id, verb, url, hdrs, payload, this.timeout > 0 ? this.timeout : 30000, (int st, string text) => {
+            HttpClient.DispatchWasmResponse(id, st, text);
+        });
+        return await tcs.Task;
+    }
+}
+#endif

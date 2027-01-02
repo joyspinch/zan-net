@@ -1074,6 +1074,9 @@ public partial class HttpClient : IDisposable {
     // 状态行和头部，而不只是正文：来自网关的 502
     // 与一个负载古怪的 200 响应本来无法区分。
     public async HttpResponse SendAsync(string method, string path, string body, bool json = false) {
+#if WASM32
+        return await this.SendWasmAsync(method, path, body, json);
+#else
         if (this.callPolicy != null) {
             HttpResponse response = await this.RequestAsync(method, path, body, json);
             return this.ApplyContentEncoding(response);
@@ -1257,6 +1260,7 @@ public partial class HttpClient : IDisposable {
             return this.ApplyContentEncoding(readyResp);
         }
         return readyResp;
+#endif
     }
 
 }
