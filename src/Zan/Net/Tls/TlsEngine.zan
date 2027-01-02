@@ -250,6 +250,7 @@ public partial class TlsEngine {
     public int NegotiatedVersion() { return this.negotiatedVersion; }
 
     public static byte[]? RandomBytes(int n) {
+        if (n < 0 || n > 65536) { return null; }
         byte[] b = new byte[n];
         if (RandomNumberGenerator.Fill(b, n) != n) { return null; }
         return b;
