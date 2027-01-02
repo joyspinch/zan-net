@@ -172,6 +172,14 @@ public partial class HttpClient {
     // 会将整个文件读入内存，适合中等大小的文件。返回解析后的
     // 响应。注意正文经 ReadAllText 读取，只适合文本文件；
     // 二进制内容（图片、字体等）请用
+    private static string ReadUploadText(string localPath) {
+        return File.ReadAllText(localPath);
+    }
+
+    private static void WriteProgressFile(string progressFile, string text) {
+        File.WriteAllText(progressFile, text);
+    }
+
     public async HttpResponse UploadFileAsync(string path, string field,
             string localPath, string fileName) {
         int fileLen = File.GetSize(localPath);
@@ -185,7 +193,7 @@ public partial class HttpClient {
         }
         HttpClient.ValidateMultipartToken("field name", field);
         HttpClient.ValidateMultipartToken("file name", fileName);
-        string fileData = File.ReadAllText(localPath);
+        string fileData = HttpClient.ReadUploadText(localPath);
         string boundary = "----ZanFormBoundary"
             + Convert.ToString(fileData.Length) + "z" + Convert.ToString(field.Length);
         StringBuilder sb = new StringBuilder();
@@ -353,7 +361,7 @@ public partial class HttpClient {
                 this.SetDownloadError("416 Content-Range does not match local file");
                 return 0 - 1;
             }
-            File.WriteAllText(progressFile,
+            HttpClient.WriteProgressFile(progressFile,
                 Convert.ToString(have) + "/" + Convert.ToString(have));
             return have;
         }
@@ -487,7 +495,7 @@ public partial class HttpClient {
                                     outFs.WriteFrom((nint)piece, piece.Length);
                                 }
                                 written = written + piece.Length;
-                                File.WriteAllText(progressFile,
+                                HttpClient.WriteProgressFile(progressFile,
                                     Convert.ToString(written) + "/" + Convert.ToString(total));
                                 pending = pending.Substring(need, pending.Length - need);
                                 progressed = true;
@@ -506,7 +514,7 @@ public partial class HttpClient {
                     }
                     outFs.WriteFrom((nint)pending, pending.Length);
                     written = written + pending.Length;
-                    File.WriteAllText(progressFile,
+                    HttpClient.WriteProgressFile(progressFile,
                         Convert.ToString(written) + "/" + Convert.ToString(total));
                     pending = "";
                 }
@@ -530,7 +538,7 @@ public partial class HttpClient {
         HttpDeadline.Disarm(watch);
         channel.Dispose();
 
-        File.WriteAllText(progressFile,
+        HttpClient.WriteProgressFile(progressFile,
             Convert.ToString(written) + "/" + Convert.ToString(total));
         if (late) {
             this.SetDownloadError("下载正文超时");
@@ -703,7 +711,7 @@ public partial class HttpClient {
                 this.SetDownloadError("416 Content-Range does not match local file");
                 return 0 - 1;
             }
-            File.WriteAllText(progressFile,
+            HttpClient.WriteProgressFile(progressFile,
                 Convert.ToString(have) + "/" + Convert.ToString(have));
             return have;
         }
@@ -840,7 +848,7 @@ public partial class HttpClient {
                 long nowMs = Stopwatch.GetMilliseconds();
                 if (lastReport < 0 || written - lastReport >= 1048576
                         || nowMs - lastReportMs >= 200) {
-                    File.WriteAllText(progressFile,
+                    HttpClient.WriteProgressFile(progressFile,
                         Convert.ToString(written) + "/" + Convert.ToString(total));
                     lastReport = written;
                     lastReportMs = nowMs;
@@ -862,7 +870,7 @@ public partial class HttpClient {
         bool late = HttpDeadline.Expired(watch);
         HttpDeadline.Disarm(watch);
         channel.Dispose();
-        File.WriteAllText(progressFile,
+        HttpClient.WriteProgressFile(progressFile,
             Convert.ToString(written) + "/" + Convert.ToString(total));
         if (cancelled) { return 0 - 2; }
         if (late) {

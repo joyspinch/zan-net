@@ -35,7 +35,7 @@ public class TlsStream : IDisposable {
     private static string lastError = "";
 
     private static int Norm(int v) {
-        if (v > 2147483647) { return v - 4294967296; }
+        if (v > 2147483647) { return (int)(v - 4294967296); }
         return v;
     }
 
